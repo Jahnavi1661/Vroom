@@ -47,6 +47,8 @@ model DriverProfile {
   lng         Float?
   vehicle     Vehicle?
   rides       Ride[]   @relation("DriverRides")
+
+  @@index([isAvailable, lat, lng])
 }
 
 model Vehicle {
@@ -75,8 +77,19 @@ model Ride {
   fareEstimate  Int
   status        RideStatus     @default(REQUESTED)
   createdAt     DateTime       @default(now())
+  completedAt   DateTime?
+
+  rating             Int?    // 1-5 from rider
+  feedback           String?
+  tipAmount          Int?    // rupees
+  cancellationReason String?
+  cancelledBy        Role?
 
   @@index([status])
   @@index([riderId])
   @@index([driverId])
+  @@index([status, vehicleType])
+  @@index([createdAt])
+  @@index([riderId, status])
+  @@index([driverId, status])
 }

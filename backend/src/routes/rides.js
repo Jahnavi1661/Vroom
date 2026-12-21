@@ -5,6 +5,7 @@ import { requireAuth, requireRole } from "../middleware/auth.js";
 import { wrap } from "../utils/wrap.js";
 import { tripDistanceKm } from "../utils/distance.js";
 import { estimateFare } from "../config/pricing.js";
+import { emitRideUpdate, emitToUser, notifyNearbyDrivers } from "../services/socket.js";
 import { canTransition, allowedByRole } from "../services/rideStatus.js";
 
 const router = Router();
@@ -24,11 +25,34 @@ const createSchema = z.object({
 
 const statusSchema = z.object({
   status: z.enum(["ARRIVED", "STARTED", "COMPLETED", "CANCELLED"]),
+  reason: z.string().trim().min(2).max(200).optional(),
 });
+
+const ACTIVE = ["REQUESTED", "ACCEPTED", "ARRIVED", "STARTED"];
+
+const historyQuery = z.object({
+  status: z.enum(["REQUESTED", "ACCEPTED", "ARRIVED", "STARTED", "COMPLETED", "CANCELLED"]).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(10),
+});
+
+const rateSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  feedback: z.string().trim().max(500).optional(),
+});
+
+const tipSchema = z.object({ amount: z.number().int().min(1).max(1000) });
 
 const rideInclude = {
   driver: { include: { user: { select: { name: true } }, vehicle: true } },
 };
+
+// Rides that belong to the logged-in user, whichever role they have
+async function myRidesWhere(user) {
+  if (user.role === "RIDER") return { riderId: user.id };
+  const profile = await prisma.driverProfile.findUnique({ where: { userId: user.id } });
+  return { driverId: profile?.id ?? "none" };
+}
 
 const isParticipant = (ride, user) =>
   ride.riderId === user.id || ride.driver?.userId === user.id;
@@ -63,7 +87,38 @@ router.post("/", requireAuth, requireRole("RIDER"), wrap(async (req, res) => {
     },
   });
 
+  notifyNearbyDrivers(ride).catch((e) => console.error("notify failed", e));
   res.status(201).json({ ride });
+}));
+
+// Paginated ride history for the logged-in rider or driver
+router.get("/me/history", requireAuth, wrap(async (req, res) => {
+  const parsed = historyQuery.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const { status, page, limit } = parsed.data;
+
+  const where = { ...(await myRidesWhere(req.user)), ...(status && { status }) };
+  const [total, rides] = await Promise.all([
+    prisma.ride.count({ where }),
+    prisma.ride.findMany({
+      where,
+      include: rideInclude,
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+  ]);
+  res.json({ rides, page, limit, total, totalPages: Math.ceil(total / limit) });
+}));
+
+// The current in-progress ride, or null
+router.get("/me/active", requireAuth, wrap(async (req, res) => {
+  const ride = await prisma.ride.findFirst({
+    where: { ...(await myRidesWhere(req.user)), status: { in: ACTIVE } },
+    include: rideInclude,
+    orderBy: { createdAt: "desc" },
+  });
+  res.json({ ride });
 }));
 
 // Read a ride (only the rider or the assigned driver)
@@ -78,7 +133,7 @@ router.get("/:id", requireAuth, wrap(async (req, res) => {
 router.patch("/:id/status", requireAuth, wrap(async (req, res) => {
   const parsed = statusSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  const { status } = parsed.data;
+  const { status, reason } = parsed.data;
 
   const ride = await prisma.ride.findUnique({ where: { id: req.params.id }, include: rideInclude });
   if (!ride) return res.status(404).json({ error: "Ride not found" });
@@ -94,13 +149,24 @@ router.patch("/:id/status", requireAuth, wrap(async (req, res) => {
   // Only update if the status is still what we just read
   const result = await prisma.ride.updateMany({
     where: { id: ride.id, status: ride.status },
-    data: { status },
+    data: {
+      status,
+      ...(status === "COMPLETED" && { completedAt: new Date() }),
+      ...(status === "CANCELLED" && { cancelledBy: req.user.role, cancellationReason: reason ?? null }),
+    },
   });
   if (result.count === 0) {
     return res.status(409).json({ error: "Ride was changed by someone else, try again" });
   }
 
   const updated = await prisma.ride.findUnique({ where: { id: ride.id }, include: rideInclude });
+  const timestamp = new Date().toISOString();
+  emitRideUpdate(ride.id, "ride:status", { rideId: ride.id, status, timestamp });
+  if (status === "CANCELLED") {
+    const payload = { rideId: ride.id, reason: reason ?? null, cancelledBy: req.user.role };
+    emitRideUpdate(ride.id, "ride:cancelled", payload);
+    emitToUser(ride.riderId, "ride:cancelled", payload);
+  }
   res.json({ ride: updated });
 }));
 
@@ -130,6 +196,56 @@ router.post("/:id/accept", requireAuth, requireRole("DRIVER"), wrap(async (req, 
     data: { status: "ACCEPTED", driverId: profile.id },
   });
   if (result.count === 0) return res.status(409).json({ error: "Ride no longer available" });
+
+  const updated = await prisma.ride.findUnique({ where: { id: ride.id }, include: rideInclude });
+  const driver = {
+    id: profile.id,
+    name: updated.driver.user.name,
+    vehicle: updated.driver.vehicle,
+    location: profile.lat != null ? { lat: profile.lat, lng: profile.lng } : null,
+  };
+  const timestamp = new Date().toISOString();
+  // The rider may not have joined the ride room yet, so notify them directly too
+  for (const send of [(e, p) => emitRideUpdate(ride.id, e, p), (e, p) => emitToUser(ride.riderId, e, p)]) {
+    send("ride:driverAssigned", { rideId: ride.id, driver });
+    send("ride:status", { rideId: ride.id, status: "ACCEPTED", timestamp });
+  }
+  res.json({ ride: updated });
+}));
+
+// Rider rates the driver after a completed ride (once)
+router.post("/:id/rate", requireAuth, requireRole("RIDER"), wrap(async (req, res) => {
+  const parsed = rateSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+
+  const ride = await prisma.ride.findUnique({ where: { id: req.params.id } });
+  if (!ride || ride.riderId !== req.user.id) return res.status(404).json({ error: "Ride not found" });
+  if (ride.status !== "COMPLETED") return res.status(400).json({ error: "Only completed rides can be rated" });
+
+  const result = await prisma.ride.updateMany({
+    where: { id: ride.id, rating: null },
+    data: { rating: parsed.data.rating, feedback: parsed.data.feedback ?? null },
+  });
+  if (result.count === 0) return res.status(409).json({ error: "Ride already rated" });
+
+  const updated = await prisma.ride.findUnique({ where: { id: ride.id }, include: rideInclude });
+  res.json({ ride: updated });
+}));
+
+// Rider tips the driver after a completed ride (once)
+router.post("/:id/tip", requireAuth, requireRole("RIDER"), wrap(async (req, res) => {
+  const parsed = tipSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+
+  const ride = await prisma.ride.findUnique({ where: { id: req.params.id } });
+  if (!ride || ride.riderId !== req.user.id) return res.status(404).json({ error: "Ride not found" });
+  if (ride.status !== "COMPLETED") return res.status(400).json({ error: "Only completed rides can be tipped" });
+
+  const result = await prisma.ride.updateMany({
+    where: { id: ride.id, tipAmount: null },
+    data: { tipAmount: parsed.data.amount },
+  });
+  if (result.count === 0) return res.status(409).json({ error: "Ride already tipped" });
 
   const updated = await prisma.ride.findUnique({ where: { id: ride.id }, include: rideInclude });
   res.json({ ride: updated });
