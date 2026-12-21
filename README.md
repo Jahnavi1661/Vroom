@@ -5,21 +5,7 @@ Two-wheeler ride booking for the city. Riders book a bike or scooter in minutes;
 **Live frontend:** https://vroom-lemon.vercel.app/
 **Status:** 🚧 Frontend done with mock data. Backend being built one day at a time (see [ROADMAP](./ROADMAP.md)).
 
-## Features
 
-| Feature | Status |
-|---|---|
-| Landing page, rider booking flow, driver console (mock data) | ✅ |
-| Auth (JWT, rider / driver roles) | ⬜ |
-| Fare estimate API | ⬜ |
-| Ride lifecycle state machine | ⬜ |
-| Nearby driver matching | ⬜ |
-| Real-time ride status + live location | ⬜ |
-| Earnings, ratings, ride history | ⬜ |
-| Payments (Razorpay test mode) | ⬜ |
-| Docker, CI, deployment | ⬜ |
-
-*(Update this table as each day lands.)*
 
 ## Tech stack
 
