@@ -30,8 +30,15 @@ const statusSchema = z.object({
 
 const ACTIVE = ["REQUESTED", "ACCEPTED", "ARRIVED", "STARTED"];
 
+const rideStatus = z.enum(["REQUESTED", "ACCEPTED", "ARRIVED", "STARTED", "COMPLETED", "CANCELLED"]);
+
 const historyQuery = z.object({
-  status: z.enum(["REQUESTED", "ACCEPTED", "ARRIVED", "STARTED", "COMPLETED", "CANCELLED"]).optional(),
+  // One status or a comma-separated list, e.g. status=REQUESTED,ACCEPTED
+  status: z
+    .string()
+    .transform((v) => v.split(",").map((x) => x.trim()).filter(Boolean))
+    .pipe(z.array(rideStatus).min(1))
+    .optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(10),
 });
@@ -45,6 +52,7 @@ const tipSchema = z.object({ amount: z.number().int().min(1).max(1000) });
 
 const rideInclude = {
   driver: { include: { user: { select: { name: true } }, vehicle: true } },
+  rider: { select: { name: true } },
 };
 
 // Rides that belong to the logged-in user, whichever role they have
@@ -97,7 +105,7 @@ router.get("/me/history", requireAuth, wrap(async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const { status, page, limit } = parsed.data;
 
-  const where = { ...(await myRidesWhere(req.user)), ...(status && { status }) };
+  const where = { ...(await myRidesWhere(req.user)), ...(status && { status: { in: status } }) };
   const [total, rides] = await Promise.all([
     prisma.ride.count({ where }),
     prisma.ride.findMany({

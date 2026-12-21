@@ -26,7 +26,7 @@ router.post("/signup", wrap(async (req, res) => {
   const exists = await prisma.user.findUnique({ where: { email } });
   if (exists) return res.status(409).json({ error: "Email already registered" });
 
-  const passwordHash = await bcrypt.hash(password, 10);
+  const passwordHash = await bcrypt.hash(password, 12);
   const user = await prisma.user.create({ data: { name, email, passwordHash, role } });
 
   res.status(201).json({ token: sign(user), user: { id: user.id, name, email, role } });
