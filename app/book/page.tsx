@@ -14,6 +14,32 @@ import { getSocket } from "@/lib/socket";
 import { geocodeAddress } from "@/lib/geocode";
 import { ArrowUpDown, ArrowLeft, MapPin, Star } from "lucide-react";
 
+type RazorpayResponse = {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+};
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void;
+      on: (event: string, cb: (r: { error?: { description?: string } }) => void) => void;
+    };
+  }
+}
+
+function loadCheckoutScript() {
+  return new Promise<boolean>((resolve) => {
+    if (window.Razorpay) return resolve(true);
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 type Stage = "search" | "vehicle" | "matching";
 
 const ACTIVE = ["REQUESTED", "ACCEPTED", "ARRIVED", "STARTED"];
@@ -51,6 +77,7 @@ type Ride = {
   pickupAddress: string;
   dropAddress: string;
   rating?: number | null;
+  payment?: { status: string } | null;
   tipAmount?: number | null;
   cancellationReason?: string | null;
   cancelledBy?: string | null;
@@ -87,6 +114,7 @@ export default function BookPage() {
   const [tip, setTip] = useState(0);
   const [feedback, setFeedback] = useState("");
   const [rated, setRated] = useState(false);
+  const [paid, setPaid] = useState(false);
   const [signedIn, setSignedIn] = useState(true);
   const preferred = useRef<VehicleType["id"] | null>(null);
   const rideId = ride?.id;
@@ -179,6 +207,65 @@ export default function BookPage() {
     }
   };
 
+  // Check whether a completed ride was already paid (e.g. after a refresh)
+  useEffect(() => {
+    if (ride?.status !== "COMPLETED") return;
+    apiRequest<{ payment: { status: string } | null }>(`/rides/${ride.id}/payment`)
+      .then(({ payment }) => setPaid(payment?.status === "PAID"))
+      .catch(() => {});
+  }, [ride?.id, ride?.status]);
+
+  const payNow = async () => {
+    if (!ride) return;
+    setLoading(true);
+    setError("");
+    try {
+      if (!(await loadCheckoutScript()) || !window.Razorpay) {
+        throw new Error("Could not load the payment window. Check your connection.");
+      }
+      const order = await apiRequest<{ orderId: string; amount: number; currency: string; keyId: string }>(
+        `/rides/${ride.id}/pay/order`,
+        { method: "POST" }
+      );
+      const rideId = ride.id;
+      const checkout = new window.Razorpay({
+        key: order.keyId,
+        order_id: order.orderId,
+        amount: order.amount,
+        currency: order.currency,
+        name: "Vroom",
+        description: `Ride ${rideId.slice(0, 8)}`,
+        theme: { color: "#7C6FF0" },
+        handler: async (r: RazorpayResponse) => {
+          try {
+            await apiRequest(`/rides/${rideId}/pay/verify`, {
+              method: "POST",
+              body: JSON.stringify({
+                orderId: r.razorpay_order_id,
+                paymentId: r.razorpay_payment_id,
+                signature: r.razorpay_signature,
+              }),
+            });
+            setPaid(true);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Payment could not be verified.");
+          } finally {
+            setLoading(false);
+          }
+        },
+        modal: { ondismiss: () => setLoading(false) },
+      });
+      checkout.on("payment.failed", (resp) => {
+        setError(resp.error?.description ?? "Payment failed. Please try again.");
+        setLoading(false);
+      });
+      checkout.open();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start payment.");
+      setLoading(false);
+    }
+  };
+
   const submitRating = async () => {
     if (!ride || stars < 1) return;
     setLoading(true);
@@ -213,6 +300,7 @@ export default function BookPage() {
     setTip(0);
     setFeedback("");
     setRated(false);
+    setPaid(false);
     setError("");
   };
 
@@ -491,6 +579,18 @@ export default function BookPage() {
                 <div className="text-center">
                   <p className="font-display text-lg font-semibold text-ink">You've arrived</p>
                   <p className="mt-1 text-sm text-graphite">Total fare ₹{ride.fareEstimate}</p>
+
+                  {paid ? (
+                    <p className="mt-4 rounded-xl bg-lime-soft p-3 text-sm text-ink">Paid ✓ Thank you!</p>
+                  ) : (
+                    <button
+                      onClick={payNow}
+                      disabled={loading}
+                      className="mt-4 w-full rounded-full bg-violet py-3.5 text-sm font-medium text-white disabled:opacity-50"
+                    >
+                      {loading ? "Opening payment..." : `Pay ₹${ride.fareEstimate}`}
+                    </button>
+                  )}
 
                   {rated || ride.rating ? (
                     <p className="mt-6 text-sm text-graphite">Thanks for your feedback!</p>
