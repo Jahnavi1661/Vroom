@@ -10,7 +10,7 @@ export default function DriverCard({
   name: string;
   vehicle: string;
   plate: string;
-  rating: number;
+  rating?: number;
   etaLabel: string;
 }) {
   const initials = name
@@ -28,8 +28,8 @@ export default function DriverCard({
         <div>
           <p className="font-medium text-ink">{name}</p>
           <p className="flex items-center gap-1 text-xs text-graphite">
-            <Star size={12} className="fill-ink text-ink" />
-            {rating} · {vehicle} · {plate}
+            {rating != null && <Star size={12} className="fill-ink text-ink" />}
+            {rating != null && `${rating} · `}{vehicle} · {plate}
           </p>
         </div>
       </div>
