@@ -84,6 +84,3 @@ npm run dev            # http://localhost:4000
 | backend | `PORT` | API port (default 4000) |
 | frontend | `NEXT_PUBLIC_API_URL` | backend base URL |
 
-## What I learned
-
-See the daily logs in [`docs/days`](./docs/days).
