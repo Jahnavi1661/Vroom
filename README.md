@@ -3,7 +3,6 @@
 Two-wheeler ride booking for the city. Riders book a bike or scooter in minutes; drivers go online, accept rides and earn after a 15% platform fee.
 
 **Live frontend:** https://vroom-lemon.vercel.app/
-**Status:** 🚧 Frontend done with mock data. Backend being built one day at a time (see [ROADMAP](./ROADMAP.md)).
 
 
 
@@ -12,9 +11,9 @@ Two-wheeler ride booking for the city. Riders book a bike or scooter in minutes;
 - **Frontend:** Next.js 14 (App Router), TypeScript, Tailwind CSS
 - **Backend:** Node.js, Express, Prisma, PostgreSQL (Neon)
 - **Auth:** JWT + bcrypt
-- **Realtime:** Socket.io (planned)
-- **Maps:** Leaflet + OpenStreetMap (planned)
-- **Payments:** Razorpay test mode (planned)
+- **Realtime:** Socket.io 
+- **Maps:** Leaflet + OpenStreetMap 
+- **Payments:** Razorpay test mode 
 
 ## Architecture
 
@@ -27,22 +26,7 @@ flowchart LR
   API --> DB[(PostgreSQL)]
 ```
 
-## Project structure
 
-```
-Vroom/
-├── app/            # Next.js pages (/, /book, /driver)
-├── components/     # UI components
-├── lib/            # mock data, API client
-├── backend/        # Express + Prisma API
-│   ├── prisma/     # schema + migrations
-│   └── src/        # routes, middleware, services
-├── docs/
-│   ├── days/       # one README per day
-│   ├── GIT_WORKFLOW.md
-│   └── INTERVIEW_QUESTIONS.md
-└── ROADMAP.md
-```
 
 ## Run locally
 
