@@ -19,9 +19,16 @@ const steps = [
 ];
 
 const vehicleCards = [
-  { id: "bike" as const, name: "Bike", price: "From ₹22", note: "Fastest through traffic" },
-  { id: "scooter" as const, name: "Scooter", price: "From ₹26", note: "Steadier, more legroom" },
-  { id: "premium" as const, name: "Premium Moto", price: "From ₹38", note: "Newer bikes, jacket included" },
+  { id: "bike" as const, name: "Bike", price: "From ₹22", eta: "3 min", note: "Fastest through traffic" },
+  { id: "scooter" as const, name: "Scooter", price: "From ₹26", eta: "5 min", note: "Steadier, more legroom" },
+  { id: "premium" as const, name: "Sports Bike", price: "From ₹38", eta: "6 min", note: "Newer bikes, jacket included" },
+];
+
+const features = [
+  { title: "Live tracking", body: "Watch your driver approach in real time and see when they arrive." },
+  { title: "Upfront fares", body: "The fare is calculated before you confirm. No surge surprises." },
+  { title: "Rate and tip", body: "Rate every ride and tip your driver right from the app." },
+  { title: "Cancel with a reason", body: "Plans changed? Cancel before the trip starts in one tap." },
 ];
 
 export default function Home() {
@@ -159,16 +166,37 @@ export default function Home() {
         </h2>
         <div className="mt-8 grid gap-5 sm:grid-cols-3">
           {vehicleCards.map((v) => (
-            <div
+            <Link
               key={v.id}
-              className="rounded-2xl border border-cloudline bg-white p-5 transition hover:border-violet/40"
+              href={`/book?vehicle=${v.id}`}
+              className="group rounded-2xl border border-cloudline bg-white p-5 transition hover:border-violet/40 hover:shadow-md"
             >
-              <BikeIllustration variant={v.id} className="h-16 w-full" />
+              <div className="rounded-xl bg-cloud px-2 py-3">
+                <BikeIllustration variant={v.id} className="h-24 w-full transition group-hover:scale-105" />
+              </div>
               <p className="mt-4 font-medium text-ink">{v.name}</p>
               <p className="text-sm text-graphite">{v.note}</p>
-              <p className="mt-3 font-display font-semibold text-ink">{v.price}</p>
-            </div>
+              <div className="mt-3 flex items-center justify-between">
+                <p className="font-display font-semibold text-ink">{v.price}</p>
+                <p className="text-xs text-graphite">{v.eta} away · Book →</p>
+              </div>
+            </Link>
           ))}
+        </div>
+      </section>
+
+      {/* Features */}
+      <section className="border-t border-cloudline bg-white">
+        <div className="mx-auto max-w-6xl px-6 py-16">
+          <h2 className="font-display text-2xl font-semibold text-ink">Built for the daily ride</h2>
+          <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            {features.map((f) => (
+              <div key={f.title} className="rounded-2xl bg-lime-soft p-5">
+                <p className="font-display font-semibold text-ink">{f.title}</p>
+                <p className="mt-2 text-sm text-graphite">{f.body}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 

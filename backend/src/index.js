@@ -1,20 +1,33 @@
 import "dotenv/config";
 import express from "express";
+import { createServer } from "http";
+import { initSocket } from "./services/socket.js";
 import cors from "cors";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
 import authRoutes from "./routes/auth.js";
 import driversRoutes from "./routes/drivers.js";
 import fareRoutes from "./routes/fare.js";
 import ridesRoutes from "./routes/rides.js";
+import paymentsRoutes from "./routes/payments.js";
 
 const app = express();
-app.use(cors());
+app.use(helmet());
+app.use(cors({ origin: process.env.FRONTEND_URL || "http://localhost:3000" }));
 app.use(express.json());
+
+// Slow down brute-force attempts on login/signup
+app.use(
+  "/auth",
+  rateLimit({ windowMs: 15 * 60 * 1000, limit: 50, standardHeaders: "draft-7", legacyHeaders: false })
+);
 
 app.get("/health", (_, res) => res.json({ ok: true }));
 app.use("/auth", authRoutes);
 app.use("/drivers", driversRoutes);
 app.use("/fare", fareRoutes);
 app.use("/rides", ridesRoutes);
+app.use("/rides", paymentsRoutes);
 
 // Last resort: any error ends up here instead of crashing the server
 app.use((err, req, res, next) => {
@@ -27,6 +40,9 @@ app.use((err, req, res, next) => {
 
 const port = process.env.PORT || 4000;
 
-app.listen(port, "0.0.0.0", () => {
+const server = createServer(app);
+initSocket(server);
+
+server.listen(port, "0.0.0.0", () => {
   console.log(`API running on port ${port}`);
 });

@@ -1,17 +1,59 @@
 
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import VehicleSelector from "@/components/VehicleSelector";
 import BikeIllustration from "@/components/BikeIllustration";
+import DriverCard from "@/components/DriverCard";
+import StatusStepper from "@/components/StatusStepper";
 import { vehicleTypes, VehicleType } from "@/lib/mockData";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, getToken } from "@/lib/api";
+import { getSocket } from "@/lib/socket";
 import { geocodeAddress } from "@/lib/geocode";
-import { ArrowUpDown, ArrowLeft, MapPin } from "lucide-react";
+import { ArrowUpDown, ArrowLeft, MapPin, Star } from "lucide-react";
+
+type RazorpayResponse = {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+};
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void;
+      on: (event: string, cb: (r: { error?: { description?: string } }) => void) => void;
+    };
+  }
+}
+
+function loadCheckoutScript() {
+  return new Promise<boolean>((resolve) => {
+    if (window.Razorpay) return resolve(true);
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 type Stage = "search" | "vehicle" | "matching";
+
+const ACTIVE = ["REQUESTED", "ACCEPTED", "ARRIVED", "STARTED"];
+const steps = ["Driver on the way", "Driver arrived", "On trip"];
+const stepIndex: Record<string, number> = { ACCEPTED: 0, ARRIVED: 1, STARTED: 2 };
+const cancelReasons = ["Changed my plans", "Driver is taking too long", "Wrong pickup location", "Other"];
+
+function distanceKmBetween(a: Point, b: Point) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h =
+    Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
+    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
 
 type Point = {
   lat: number;
@@ -30,6 +72,19 @@ type Ride = {
   distanceKm: number;
   fareEstimate: number;
   vehicleType: string;
+  pickupLat: number;
+  pickupLng: number;
+  pickupAddress: string;
+  dropAddress: string;
+  rating?: number | null;
+  payment?: { status: string } | null;
+  tipAmount?: number | null;
+  cancellationReason?: string | null;
+  cancelledBy?: string | null;
+  driver?: {
+    user: { name: string };
+    vehicle: { model: string; plateNumber: string } | null;
+  } | null;
 };
 
 const apiTypes: Record<string, string> = {
@@ -52,6 +107,202 @@ export default function BookPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  const [driverPos, setDriverPos] = useState<Point | null>(null);
+  const [cancelReason, setCancelReason] = useState(cancelReasons[0]);
+  const [stars, setStars] = useState(0);
+  const [tip, setTip] = useState(0);
+  const [feedback, setFeedback] = useState("");
+  const [rated, setRated] = useState(false);
+  const [paid, setPaid] = useState(false);
+  const [signedIn, setSignedIn] = useState(true);
+  const preferred = useRef<VehicleType["id"] | null>(null);
+  const rideId = ride?.id;
+  const rideActive = !!ride && ACTIVE.includes(ride.status);
+  const prevStatus = useRef<string | undefined>(undefined);
+
+  const refreshRide = useCallback(async (id: string) => {
+    try {
+      const result = await apiRequest<{ ride: Ride }>(`/rides/${id}`);
+      setRide(result.ride);
+    } catch {
+      /* keep the last known state */
+    }
+  }, []);
+
+  // Home page cards link here with ?vehicle=bike|scooter|premium
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get("vehicle");
+    if (v === "bike" || v === "scooter" || v === "premium") preferred.current = v;
+  }, []);
+
+  // Resume an in-progress ride after a page refresh
+  useEffect(() => {
+    if (!getToken()) {
+      setSignedIn(false);
+      return;
+    }
+    apiRequest<{ ride: Ride | null }>("/rides/me/active")
+      .then(({ ride }) => {
+        if (ride) {
+          setRide(ride);
+          setStage("matching");
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Live updates over the socket, with a slow poll as a safety net
+  useEffect(() => {
+    const token = getToken();
+    if (!rideId || !rideActive || !token) return;
+    const socket = getSocket(token);
+    const join = () => socket.emit("join:ride", rideId);
+    const onChange = () => refreshRide(rideId);
+    const onLocation = (d: { rideId: string; lat: number; lng: number }) => {
+      if (d.rideId === rideId) setDriverPos({ lat: d.lat, lng: d.lng });
+    };
+
+    join();
+    socket.on("connect", join); // re-join after a reconnect
+    socket.on("ride:status", onChange);
+    socket.on("ride:driverAssigned", onChange);
+    socket.on("ride:cancelled", onChange);
+    socket.on("ride:location", onLocation);
+    const poll = setInterval(onChange, 15000);
+
+    return () => {
+      socket.off("connect", join);
+      socket.off("ride:status", onChange);
+      socket.off("ride:driverAssigned", onChange);
+      socket.off("ride:cancelled", onChange);
+      socket.off("ride:location", onLocation);
+      clearInterval(poll);
+    };
+  }, [rideId, rideActive, refreshRide]);
+
+  // Forget the driver position once the ride is over
+  useEffect(() => {
+    if (prevStatus.current !== ride?.status && ride && !ACTIVE.includes(ride.status)) {
+      setDriverPos(null);
+    }
+    prevStatus.current = ride?.status;
+  }, [ride]);
+
+  const cancelRide = async () => {
+    if (!ride) return;
+    setLoading(true);
+    setError("");
+    try {
+      const result = await apiRequest<{ ride: Ride }>(`/rides/${ride.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "CANCELLED", reason: cancelReason }),
+      });
+      setRide(result.ride);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not cancel the ride.");
+      refreshRide(ride.id);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Check whether a completed ride was already paid (e.g. after a refresh)
+  useEffect(() => {
+    if (ride?.status !== "COMPLETED") return;
+    apiRequest<{ payment: { status: string } | null }>(`/rides/${ride.id}/payment`)
+      .then(({ payment }) => setPaid(payment?.status === "PAID"))
+      .catch(() => {});
+  }, [ride?.id, ride?.status]);
+
+  const payNow = async () => {
+    if (!ride) return;
+    setLoading(true);
+    setError("");
+    try {
+      if (!(await loadCheckoutScript()) || !window.Razorpay) {
+        throw new Error("Could not load the payment window. Check your connection.");
+      }
+      const order = await apiRequest<{ orderId: string; amount: number; currency: string; keyId: string }>(
+        `/rides/${ride.id}/pay/order`,
+        { method: "POST" }
+      );
+      const rideId = ride.id;
+      const checkout = new window.Razorpay({
+        key: order.keyId,
+        order_id: order.orderId,
+        amount: order.amount,
+        currency: order.currency,
+        name: "Vroom",
+        description: `Ride ${rideId.slice(0, 8)}`,
+        theme: { color: "#7C6FF0" },
+        handler: async (r: RazorpayResponse) => {
+          try {
+            await apiRequest(`/rides/${rideId}/pay/verify`, {
+              method: "POST",
+              body: JSON.stringify({
+                orderId: r.razorpay_order_id,
+                paymentId: r.razorpay_payment_id,
+                signature: r.razorpay_signature,
+              }),
+            });
+            setPaid(true);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Payment could not be verified.");
+          } finally {
+            setLoading(false);
+          }
+        },
+        modal: { ondismiss: () => setLoading(false) },
+      });
+      checkout.on("payment.failed", (resp) => {
+        setError(resp.error?.description ?? "Payment failed. Please try again.");
+        setLoading(false);
+      });
+      checkout.open();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start payment.");
+      setLoading(false);
+    }
+  };
+
+  const submitRating = async () => {
+    if (!ride || stars < 1) return;
+    setLoading(true);
+    setError("");
+    try {
+      await apiRequest(`/rides/${ride.id}/rate`, {
+        method: "POST",
+        body: JSON.stringify({ rating: stars, ...(feedback.trim() && { feedback: feedback.trim() }) }),
+      });
+      if (tip > 0) {
+        await apiRequest(`/rides/${ride.id}/tip`, {
+          method: "POST",
+          body: JSON.stringify({ amount: tip }),
+        });
+      }
+      setRated(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit your rating.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetBooking = () => {
+    setStage("search");
+    setVehicleId(null);
+    setRide(null);
+    setFareOptions([]);
+    setDistanceKm(0);
+    setDriverPos(null);
+    setStars(0);
+    setTip(0);
+    setFeedback("");
+    setRated(false);
+    setPaid(false);
+    setError("");
+  };
 
   const availableVehicles = vehicleTypes.map((vehicle) => {
     const option = fareOptions.find(
@@ -99,7 +350,7 @@ export default function BookPage() {
       setDropPoint(dropCoords);
       setDistanceKm(result.distanceKm);
       setFareOptions(result.options);
-      setVehicleId(null);
+      setVehicleId(preferred.current);
       setStage("vehicle");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Location search failed.");
@@ -244,45 +495,176 @@ export default function BookPage() {
           )}
 
           {stage === "matching" && ride && (
-            <div className="flex flex-col items-center py-10 text-center">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-violet text-white">
-                <BikeIllustration variant="bike" className="h-9 w-14" />
-              </div>
+            <div className="py-4">
+              {/* Waiting for a driver */}
+              {ride.status === "REQUESTED" && (
+                <div className="flex flex-col items-center text-center">
+                  <div className="relative flex h-24 w-24 items-center justify-center">
+                    <span className="absolute inset-0 animate-ping rounded-full bg-lime/40" />
+                    <span className="flex h-16 w-16 items-center justify-center rounded-full bg-violet text-white">
+                      <BikeIllustration variant="bike" className="h-9 w-14" />
+                    </span>
+                  </div>
+                  <p className="mt-6 font-display text-lg font-semibold text-ink">
+                    Finding you a driver…
+                  </p>
+                  <p className="mt-1 text-sm text-graphite">
+                    {ride.pickupAddress} → {ride.dropAddress}
+                  </p>
+                </div>
+              )}
 
-              <p className="mt-6 font-display text-lg font-semibold text-ink">
-                Ride request created!
-              </p>
+              {/* Driver assigned, on the way or on trip */}
+              {ride.status in stepIndex && ride.status !== "REQUESTED" && (
+                <div>
+                  <p className="font-display text-lg font-semibold text-ink">
+                    {ride.status === "ACCEPTED" && "Your driver is on the way"}
+                    {ride.status === "ARRIVED" && "Your driver has arrived"}
+                    {ride.status === "STARTED" && "Enjoy your ride"}
+                  </p>
+                  <div className="mt-4">
+                    <StatusStepper steps={steps} currentIndex={stepIndex[ride.status]} />
+                  </div>
+                  {ride.driver && (
+                    <div className="mt-5">
+                      <DriverCard
+                        name={ride.driver.user.name}
+                        vehicle={ride.driver.vehicle?.model ?? "Bike"}
+                        plate={ride.driver.vehicle?.plateNumber ?? ""}
+                        etaLabel={
+                          driverPos && ride.status === "ACCEPTED"
+                            ? `${distanceKmBetween(driverPos, { lat: ride.pickupLat, lng: ride.pickupLng }).toFixed(1)} km away`
+                            : ""
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
-              <p className="mt-2 text-sm text-graphite">
-                Your ride has been saved successfully.
-              </p>
+              {/* Ride details */}
+              {ACTIVE.includes(ride.status) && (
+                <div className="mt-5 rounded-2xl bg-lime-soft p-4 text-left text-sm">
+                  <p>{ride.pickupAddress} → {ride.dropAddress}</p>
+                  <p className="mt-2 text-graphite">
+                    {ride.distanceKm} km · ₹{ride.fareEstimate}
+                  </p>
+                </div>
+              )}
 
-              <div className="mt-5 w-full rounded-2xl bg-lime-soft p-4 text-left text-sm">
-                <p className="break-all">Ride ID: {ride.id}</p>
-                <p className="mt-2">Status: {ride.status}</p>
-                <p className="mt-2">Distance: {ride.distanceKm} km</p>
-                <p className="mt-2">Fare: ₹{ride.fareEstimate}</p>
-                <p className="mt-2">Vehicle: {ride.vehicleType}</p>
-              </div>
+              {/* Cancel (not once the trip has started) */}
+              {["REQUESTED", "ACCEPTED", "ARRIVED"].includes(ride.status) && (
+                <div className="mt-5">
+                  <select
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    className="w-full rounded-xl border border-cloudline bg-white px-3 py-2.5 text-sm text-ink"
+                  >
+                    {cancelReasons.map((r) => (
+                      <option key={r}>{r}</option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={cancelRide}
+                    disabled={loading}
+                    className="mt-3 w-full rounded-full border border-cloudline py-3 text-sm font-medium text-ink disabled:opacity-50"
+                  >
+                    {loading ? "Cancelling..." : "Cancel ride"}
+                  </button>
+                </div>
+              )}
 
-              <p className="mt-4 text-sm text-graphite">
-                Waiting for a registered driver to accept your request.
-              </p>
+              {/* Completed: rate + tip */}
+              {ride.status === "COMPLETED" && (
+                <div className="text-center">
+                  <p className="font-display text-lg font-semibold text-ink">You've arrived</p>
+                  <p className="mt-1 text-sm text-graphite">Total fare ₹{ride.fareEstimate}</p>
 
-              <Link
-                href="/book"
-                onClick={() => {
-                  setStage("search");
-                  setVehicleId(null);
-                  setRide(null);
-                  setFareOptions([]);
-                  setDistanceKm(0);
-                }}
-                className="mt-6 inline-block w-full rounded-full bg-ink py-3.5 text-sm font-medium text-cloud"
-              >
-                Book another ride
-              </Link>
+                  {paid ? (
+                    <p className="mt-4 rounded-xl bg-lime-soft p-3 text-sm text-ink">Paid ✓ Thank you!</p>
+                  ) : (
+                    <button
+                      onClick={payNow}
+                      disabled={loading}
+                      className="mt-4 w-full rounded-full bg-violet py-3.5 text-sm font-medium text-white disabled:opacity-50"
+                    >
+                      {loading ? "Opening payment..." : `Pay ₹${ride.fareEstimate}`}
+                    </button>
+                  )}
+
+                  {rated || ride.rating ? (
+                    <p className="mt-6 text-sm text-graphite">Thanks for your feedback!</p>
+                  ) : (
+                    <div className="mt-6">
+                      <p className="text-sm text-ink">How was your ride?</p>
+                      <div className="mt-2 flex justify-center gap-1">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button key={n} aria-label={`${n} stars`} onClick={() => setStars(n)}>
+                            <Star
+                              size={28}
+                              className={n <= stars ? "fill-ink text-ink" : "text-cloudline"}
+                            />
+                          </button>
+                        ))}
+                      </div>
+                      <textarea
+                        value={feedback}
+                        onChange={(e) => setFeedback(e.target.value)}
+                        maxLength={500}
+                        placeholder="Anything to add? (optional)"
+                        className="mt-3 w-full rounded-xl border border-cloudline p-3 text-sm text-ink outline-none"
+                      />
+                      <div className="mt-3 flex justify-center gap-2">
+                        {[0, 10, 20, 50].map((t) => (
+                          <button
+                            key={t}
+                            onClick={() => setTip(t)}
+                            className={`rounded-full border px-3 py-1.5 text-xs ${
+                              tip === t ? "border-violet bg-violet-soft text-ink" : "border-cloudline text-graphite"
+                            }`}
+                          >
+                            {t === 0 ? "No tip" : `₹${t} tip`}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        onClick={submitRating}
+                        disabled={stars < 1 || loading}
+                        className="mt-4 w-full rounded-full bg-ink py-3.5 text-sm font-medium text-cloud disabled:opacity-40"
+                      >
+                        {loading ? "Submitting..." : "Submit"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Cancelled */}
+              {ride.status === "CANCELLED" && (
+                <div className="text-center">
+                  <p className="font-display text-lg font-semibold text-ink">Ride cancelled</p>
+                  <p className="mt-1 text-sm text-graphite">
+                    {ride.cancelledBy === "DRIVER" ? "Your driver cancelled" : "You cancelled"}
+                    {ride.cancellationReason ? ` · ${ride.cancellationReason}` : ""}
+                  </p>
+                </div>
+              )}
+
+              {!ACTIVE.includes(ride.status) && (
+                <button
+                  onClick={resetBooking}
+                  className="mt-6 w-full rounded-full bg-ink py-3.5 text-sm font-medium text-cloud"
+                >
+                  Book another ride
+                </button>
+              )}
             </div>
+          )}
+
+          {!signedIn && (
+            <p className="mt-4 rounded-xl bg-lime-soft p-3 text-sm text-ink">
+              Please <Link href="/login" className="underline">log in</Link> as a rider to book.
+            </p>
           )}
 
           {error && (

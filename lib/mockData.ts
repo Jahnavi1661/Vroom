@@ -29,7 +29,7 @@ export const vehicleTypes: VehicleType[] = [
   },
   {
     id: "premium",
-    label: "Premium Moto",
+    label: "Sports Bike",
     tagline: "Newer bikes, riding jackets provided",
     etaMins: 6,
     baseFare: 38,

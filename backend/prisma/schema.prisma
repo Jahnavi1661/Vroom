@@ -18,6 +18,20 @@ enum VehicleType {
   PREMIUM_MOTO
 }
 
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+}
+
 enum RideStatus {
   REQUESTED
   ACCEPTED
@@ -47,6 +61,8 @@ model DriverProfile {
   lng         Float?
   vehicle     Vehicle?
   rides       Ride[]   @relation("DriverRides")
+
+  @@index([isAvailable, lat, lng])
 }
 
 model Vehicle {
@@ -75,8 +91,36 @@ model Ride {
   fareEstimate  Int
   status        RideStatus     @default(REQUESTED)
   createdAt     DateTime       @default(now())
+  completedAt   DateTime?
+
+  rating             Int?    // 1-5 from rider
+  feedback           String?
+  tipAmount          Int?    // rupees
+  cancellationReason String?
+  cancelledBy        Role?
+  payoutStatus       PayoutStatus @default(PENDING)
+  payment            Payment?
 
   @@index([status])
   @@index([riderId])
   @@index([driverId])
+  @@index([status, vehicleType])
+  @@index([createdAt])
+  @@index([riderId, status])
+  @@index([driverId, status])
+}
+
+model Payment {
+  id           String        @id @default(uuid())
+  rideId       String        @unique
+  ride         Ride          @relation(fields: [rideId], references: [id])
+  orderId      String        @unique
+  paymentId    String?
+  amount       Int // paise
+  platformFee  Int // 15% in paise
+  driverPayout Int // amount - platformFee, in paise
+  status       PaymentStatus @default(PENDING)
+  method       String?
+  createdAt    DateTime      @default(now())
+  completedAt  DateTime?
 }

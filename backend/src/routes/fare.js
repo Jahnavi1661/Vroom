@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { pricing, estimateFare } from "../config/pricing.js";
+import { pricing, estimateFare, fareBreakdown } from "../config/pricing.js";
 import { tripDistanceKm } from "../utils/distance.js";
 
 const router = Router();
@@ -23,6 +23,17 @@ router.post("/estimate", (req, res) => {
   }));
 
   res.json({ distanceKm, options });
+});
+
+router.get("/breakdown", (req, res) => {
+  const parsed = z
+    .object({
+      type: z.enum(["BIKE", "SCOOTER", "PREMIUM_MOTO"]),
+      distanceKm: z.coerce.number().positive().max(500),
+    })
+    .safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  res.json(fareBreakdown(parsed.data.type, parsed.data.distanceKm));
 });
 
 export default router;
