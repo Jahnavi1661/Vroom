@@ -50,3 +50,22 @@ export async function fetchPaymentMethod(paymentId) {
     return null;
   }
 }
+
+// Ask Razorpay to refund (part of) a captured payment. Returns the refund entity.
+export function refundPayment(paymentId, amountPaise, notes = {}) {
+  return razorpay().payments.refund(paymentId, { amount: amountPaise, speed: "normal", notes });
+}
+
+// Razorpay signs the raw webhook body with the webhook secret
+export function verifyWebhook(rawBody, signature) {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  if (!secret || !signature) return false;
+  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(signature));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// Test payments with no real money. Never allowed in production unless explicitly enabled.
+export const simulatedAllowed = () =>
+  !paymentsConfigured() && (process.env.NODE_ENV !== "production" || process.env.ALLOW_SIMULATED_PAYMENTS === "true");

@@ -7,6 +7,8 @@ import { tripDistanceKm } from "../utils/distance.js";
 import { matchRoute } from "../utils/geo.js";
 import { maxSeats } from "../config/vehicles.js";
 import { emitToUser } from "../services/socket.js";
+import { notify } from "../services/notifications.js";
+import { cancelBookingInTx, runRefund, retryPendingRefunds } from "../services/bookings.js";
 import {
   expireStaleRequests,
   rideInclude,
@@ -111,12 +113,19 @@ router.get("/mine", requireAuth, requireRole("DRIVER"), wrap(async (req, res) =>
   await expireStaleRequests();
   const profile = await prisma.driverProfile.findUnique({ where: { userId: req.user.id } });
   if (!profile) return res.json({ rides: [] });
+  await retryPendingRefunds({ booking: { postedRide: { driverId: profile.id } } });
 
   const rides = await prisma.postedRide.findMany({
     where: { driverId: profile.id },
     include: {
       ...rideInclude,
-      requests: { include: { rider: { select: { name: true, photoUrl: true } } }, orderBy: { createdAt: "asc" } },
+      requests: {
+        include: {
+          rider: { select: { name: true, photoUrl: true } },
+          booking: { select: { id: true, status: true, paymentDueAt: true, payment: { select: { status: true, provider: true } } } },
+        },
+        orderBy: { createdAt: "asc" },
+      },
     },
     orderBy: { departureAt: "desc" },
     take: 100,
@@ -149,7 +158,7 @@ router.get("/search", requireAuth, wrap(async (req, res) => {
   });
 
   const mine = await prisma.rideRequest.findMany({
-    where: { riderId: req.user.id, postedRideId: { in: candidates.map((c) => c.id) }, status: { in: ["PENDING", "ACCEPTED"] } },
+    where: { riderId: req.user.id, postedRideId: { in: candidates.map((c) => c.id) }, status: { in: ["PENDING", "ACCEPTED", "CONFIRMED"] } },
     select: { postedRideId: true, status: true },
   });
   const myStatus = new Map(mine.map((m) => [m.postedRideId, m.status]));
@@ -230,7 +239,7 @@ router.post("/:id/cancel", requireAuth, requireRole("DRIVER"), wrap(async (req, 
     const outcome = await prisma.$transaction(async (tx) => {
       const ride = await tx.postedRide.findUnique({ where: { id: req.params.id }, include: { driver: true } });
       if (!ride || ride.driver.userId !== req.user.id) throw new HttpError(404, "Ride not found");
-      if (ride.status === "CANCELLED") return { ride, affected: [], already: true };
+      if (ride.status === "CANCELLED") return { ride, affected: [], refunds: [], already: true };
       if (ride.status !== "OPEN") throw new HttpError(409, `A ${ride.status.toLowerCase().replace("_", " ")} ride cannot be cancelled`);
 
       const flipped = await tx.postedRide.updateMany({
@@ -239,23 +248,44 @@ router.post("/:id/cancel", requireAuth, requireRole("DRIVER"), wrap(async (req, 
       });
       if (flipped.count === 0) throw new HttpError(409, "Ride changed, please reload");
 
-      // History is kept: requests are marked CANCELLED, never deleted
-      const affected = await tx.rideRequest.findMany({
-        where: { postedRideId: ride.id, status: { in: ["PENDING", "ACCEPTED"] } },
-        select: { id: true, riderId: true, status: true },
+      // Every open booking is cancelled with a full refund for anyone who paid
+      const bookings = await tx.booking.findMany({
+        where: { postedRideId: ride.id, status: { in: ["PENDING_PAYMENT", "CONFIRMED"] } },
+      });
+      const refunds = [];
+      const affected = [];
+      for (const b of bookings) {
+        const r = await cancelBookingInTx(tx, b, { by: "DRIVER", reason: parsed.data.reason, refundPercent: 100 });
+        if (r.refundPaymentId) refunds.push(r.refundPaymentId);
+        affected.push({ id: b.requestId, riderId: b.riderId, paid: !!r.refundPaymentId });
+      }
+
+      // Pending requests have no booking yet. History is kept: marked CANCELLED, never deleted.
+      const pending = await tx.rideRequest.findMany({
+        where: { postedRideId: ride.id, status: "PENDING" },
+        select: { id: true, riderId: true },
       });
       await tx.rideRequest.updateMany({
-        where: { postedRideId: ride.id, status: { in: ["PENDING", "ACCEPTED"] } },
+        where: { postedRideId: ride.id, status: "PENDING" },
         data: { status: "CANCELLED", cancelledAt: new Date() },
       });
-      return { ride, affected, already: false };
+      for (const p of pending) affected.push({ id: p.id, riderId: p.riderId, paid: false });
+      return { ride, affected, refunds, already: false };
     });
 
+    for (const id of outcome.refunds) await runRefund(id);
     for (const r of outcome.affected) {
       emitToUser(r.riderId, "request:updated", { requestId: r.id, status: "CANCELLED", reason: "Driver cancelled the ride" });
+      await notify(
+        r.riderId,
+        "RIDE_CANCELLED",
+        "Ride cancelled by the driver",
+        `The driver cancelled the ride to ${outcome.ride.dropAddress}: ${parsed.data.reason}.${r.paid ? " Your payment is being refunded in full." : ""}`,
+        { requestId: r.id }
+      );
     }
     const ride = await prisma.postedRide.findUnique({ where: { id: req.params.id }, include: rideInclude });
-    res.json({ ride: presentRide(ride), affectedRequests: outcome.affected.length });
+    res.json({ ride: presentRide(ride), affectedRequests: outcome.affected.length, refundsStarted: outcome.refunds?.length ?? 0 });
   } catch (err) {
     sendHttpError(res, err);
   }

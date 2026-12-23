@@ -1,4 +1,5 @@
 import { prisma } from "../db.js";
+import { expireUnpaidBookings } from "./bookings.js";
 
 export const seatsAvailable = (ride) => ride.totalSeats - ride.seatsReserved;
 
@@ -8,6 +9,7 @@ export async function expireStaleRequests() {
     where: { status: "PENDING", postedRide: { departureAt: { lte: new Date() } } },
     data: { status: "EXPIRED" },
   });
+  await expireUnpaidBookings();
 }
 
 export const rideInclude = {

@@ -13,10 +13,15 @@ import paymentsRoutes from "./routes/payments.js";
 import usersRoutes from "./routes/users.js";
 import postedRidesRoutes from "./routes/postedRides.js";
 import rideRequestsRoutes from "./routes/rideRequests.js";
+import bookingsRoutes from "./routes/bookings.js";
+import notificationsRoutes from "./routes/notifications.js";
+import { razorpayWebhook } from "./routes/webhooks.js";
 
 const app = express();
 app.use(helmet());
 app.use(cors({ origin: process.env.FRONTEND_URL || "http://localhost:3000" }));
+// The webhook needs the raw body to check its signature, so it comes before express.json()
+app.post("/webhooks/razorpay", express.raw({ type: "application/json" }), razorpayWebhook);
 app.use(express.json());
 
 // Slow down brute-force attempts on login/signup
@@ -34,6 +39,8 @@ app.use("/rides", paymentsRoutes);
 app.use("/users", usersRoutes);
 app.use("/posted-rides", postedRidesRoutes);
 app.use("/ride-requests", rideRequestsRoutes);
+app.use("/bookings", bookingsRoutes);
+app.use("/notifications", notificationsRoutes);
 
 // Last resort: any error ends up here instead of crashing the server
 app.use((err, req, res, next) => {

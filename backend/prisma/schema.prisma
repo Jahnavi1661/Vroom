@@ -23,7 +23,16 @@ enum PaymentStatus {
   PENDING
   PAID
   FAILED
+  REFUND_PENDING
   REFUNDED
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
 }
 
 enum PayoutStatus {
@@ -56,6 +65,8 @@ model User {
   savedPlaces   SavedLocation[]
   savedRoutes   SavedRoute[]
   rideRequests  RideRequest[]
+  notifications Notification[]
+  bookings      Booking[]
 }
 
 model DriverProfile {
@@ -118,18 +129,25 @@ model Ride {
 }
 
 model Payment {
-  id           String        @id @default(uuid())
-  rideId       String        @unique
-  ride         Ride          @relation(fields: [rideId], references: [id])
-  orderId      String        @unique
-  paymentId    String?
-  amount       Int // paise
-  platformFee  Int // 15% in paise
-  driverPayout Int // amount - platformFee, in paise
-  status       PaymentStatus @default(PENDING)
-  method       String?
-  createdAt    DateTime      @default(now())
-  completedAt  DateTime?
+  id                String        @id @default(uuid())
+  rideId            String?       @unique
+  ride              Ride?         @relation(fields: [rideId], references: [id])
+  bookingId         String?       @unique
+  booking           Booking?      @relation(fields: [bookingId], references: [id])
+  provider          String        @default("RAZORPAY") // RAZORPAY or SIMULATED (test mode, no real money)
+  refundAmount      Int? // paise
+  refundId          String?
+  refundRequestedAt DateTime?
+  refundedAt        DateTime?
+  orderId           String        @unique
+  paymentId         String?
+  amount            Int // paise
+  platformFee       Int // 15% in paise
+  driverPayout      Int // amount - platformFee, in paise
+  status            PaymentStatus @default(PENDING)
+  method            String?
+  createdAt         DateTime      @default(now())
+  completedAt       DateTime?
 }
 
 enum PlaceKind {
@@ -152,7 +170,8 @@ enum PostedRideType {
 
 enum RequestStatus {
   PENDING
-  ACCEPTED
+  ACCEPTED // accepted by the driver, waiting for payment
+  CONFIRMED // paid
   REJECTED
   CANCELLED
   EXPIRED
@@ -214,6 +233,7 @@ model PostedRide {
   cancelledAt        DateTime?
   createdAt          DateTime         @default(now())
   requests           RideRequest[]
+  bookings           Booking[]
 
   @@index([departureAt])
   @@index([status, departureAt])
@@ -240,9 +260,51 @@ model RideRequest {
   walkToPickupKm Float?
   note           String?
   decidedAt      DateTime?
+  booking        Booking?
   cancelledAt    DateTime?
   createdAt      DateTime      @default(now())
 
   @@index([postedRideId, status])
   @@index([riderId, status])
+}
+
+// A reserved seat on a posted ride. Created when the driver accepts; confirmed when paid.
+// Booking status, request status and payment status are kept separate on purpose.
+model Booking {
+  id                 String        @id @default(uuid())
+  requestId          String        @unique
+  request            RideRequest   @relation(fields: [requestId], references: [id])
+  postedRideId       String
+  postedRide         PostedRide    @relation(fields: [postedRideId], references: [id])
+  riderId            String
+  rider              User          @relation(fields: [riderId], references: [id])
+  seats              Int
+  amount             Int // rupees
+  status             BookingStatus @default(PENDING_PAYMENT)
+  paymentDueAt       DateTime
+  confirmedAt        DateTime?
+  cancelledAt        DateTime?
+  cancelledBy        Role?
+  cancellationReason String?
+  createdAt          DateTime      @default(now())
+  payment            Payment?
+
+  @@index([riderId, status])
+  @@index([postedRideId, status])
+  @@index([status, paymentDueAt])
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
 }

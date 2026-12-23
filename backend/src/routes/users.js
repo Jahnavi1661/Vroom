@@ -69,11 +69,11 @@ router.get("/me/stats", wrap(async (req, res) => {
       prisma.rideRequest.groupBy({ by: ["status"], where: mine, _count: true }),
       prisma.ride.aggregate({ where: { ...mine, status: "COMPLETED" }, _sum: { distanceKm: true } }),
       prisma.rideRequest.findMany({
-        where: { ...mine, status: "ACCEPTED", postedRide: { status: "COMPLETED" } },
+        where: { ...mine, status: "CONFIRMED", postedRide: { status: "COMPLETED" } },
         select: { postedRide: { select: { distanceKm: true } } },
       }),
       prisma.rideRequest.count({
-        where: { ...mine, status: "ACCEPTED", postedRide: { status: "OPEN", departureAt: { gt: now } } },
+        where: { ...mine, status: "CONFIRMED", postedRide: { status: "OPEN", departureAt: { gt: now } } },
       }),
     ]);
     const n = (groups, s) => groups.find((g) => g.status === s)?._count ?? 0;
