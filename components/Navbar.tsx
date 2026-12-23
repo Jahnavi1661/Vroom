@@ -4,16 +4,35 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { clearSession, getUser, User } from "@/lib/api";
+import { apiRequest, clearSession, getToken, getUser, User } from "@/lib/api";
+import { getSocket } from "@/lib/socket";
+import { Bell } from "lucide-react";
 
 export default function Navbar() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [mounted, setMounted] = useState(false);
 
+  const [unread, setUnread] = useState(0);
+
   useEffect(() => {
     setUser(getUser());
     setMounted(true);
+
+    const token = getToken();
+    if (!token) return;
+    const refresh = () =>
+      apiRequest<{ unreadCount: number }>("/notifications?limit=1")
+        .then((r) => setUnread(r.unreadCount))
+        .catch(() => {});
+    refresh();
+    const socket = getSocket(token);
+    socket.on("notification:new", refresh);
+    window.addEventListener("vroom:notifications-read", refresh);
+    return () => {
+      socket.off("notification:new", refresh);
+      window.removeEventListener("vroom:notifications-read", refresh);
+    };
   }, []);
 
   function logout() {
@@ -56,6 +75,15 @@ export default function Navbar() {
                   </Link>
                 </>
               )}
+
+              <Link href="/notifications" aria-label="Notifications" className="relative rounded-full px-3 py-2 text-ink/70 hover:text-ink">
+                <Bell size={18} />
+                {unread > 0 && (
+                  <span className="absolute right-1 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-violet px-1 text-[10px] font-semibold text-white">
+                    {unread > 9 ? "9+" : unread}
+                  </span>
+                )}
+              </Link>
 
               <Link
                 href="/profile"

@@ -197,7 +197,7 @@ export default function DriverRidesPage() {
           </div>
         </div>
         <p className="mt-2 flex items-center gap-3 text-xs text-graphite">
-          <span className="flex items-center gap-1"><Users size={12} />{r.seatsReserved} booked · {r.seatsAvailable} left of {r.totalSeats}</span>
+          <span className="flex items-center gap-1"><Users size={12} />{r.requests.filter((q) => q.status === "CONFIRMED").reduce((n, q) => n + q.seats, 0)} paid · {r.seatsReserved} held · {r.seatsAvailable} left of {r.totalSeats}</span>
           <span>{vehicleLabel[r.vehicleType]}</span>
           <span>{r.rideType === "IMMEDIATE" ? "Immediate" : "Scheduled"}</span>
         </p>
@@ -226,7 +226,13 @@ export default function DriverRidesPage() {
                     </button>
                   </div>
                 ) : (
-                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${requestBadge[q.status]}`}>{q.status}</span>
+                  <div className="text-right">
+                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${requestBadge[q.status]}`}>
+                      {q.status === "ACCEPTED" ? "Awaiting payment" : q.status === "CONFIRMED" ? "Paid ✓" : q.status}
+                    </span>
+                    {q.booking?.payment?.status === "REFUND_PENDING" && <p className="mt-1 text-[11px] text-graphite">Refund pending</p>}
+                    {q.booking?.payment?.status === "REFUNDED" && <p className="mt-1 text-[11px] text-graphite">Refunded</p>}
+                  </div>
                 )}
               </div>
             ))}
@@ -243,9 +249,12 @@ export default function DriverRidesPage() {
         {cancelId === r.id && (
           <div className="mt-3 rounded-xl bg-red-50 p-3">
             <p className="text-sm font-medium text-ink">Cancel this ride?</p>
+            {r.requests.some((q) => q.status === "CONFIRMED") && (
+              <p className="mt-1 text-xs font-medium text-red-600">Warning: riders have already paid for this ride.</p>
+            )}
             <p className="mt-1 text-xs text-graphite">
-              {r.requests.filter((q) => ["PENDING", "ACCEPTED"].includes(q.status)).length > 0
-                ? `${r.requests.filter((q) => q.status === "ACCEPTED").length} accepted and ${pending.length} pending rider(s) will be told and their requests cancelled.`
+              {r.requests.filter((q) => ["PENDING", "ACCEPTED", "CONFIRMED"].includes(q.status)).length > 0
+                ? `${r.requests.filter((q) => q.status === "CONFIRMED").length} paid, ${r.requests.filter((q) => q.status === "ACCEPTED").length} awaiting payment and ${pending.length} pending rider(s) will be told. Paid riders are refunded in full.`
                 : "No riders have requested this ride yet."}
             </p>
             <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="Reason (required)" className={`${field} mt-2`} />

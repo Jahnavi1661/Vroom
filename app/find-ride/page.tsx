@@ -6,6 +6,7 @@ import Navbar from "@/components/Navbar";
 import { apiRequest, getToken } from "@/lib/api";
 import { geocodeAddress } from "@/lib/geocode";
 import { getSocket } from "@/lib/socket";
+import { loadCheckoutScript, RazorpayResponse } from "@/lib/razorpay";
 import {
   PostedRide,
   RideRequest,
@@ -47,6 +48,10 @@ export default function FindRidePage() {
   const [notice, setNotice] = useState("");
 
   const [requests, setRequests] = useState<MyRequest[]>([]);
+  const [policyLines, setPolicyLines] = useState<string[]>([]);
+  const [cancelFor, setCancelFor] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState("Changed my plans");
+  const [payBusy, setPayBusy] = useState<string | null>(null);
 
   type Place2 = { address: string; lat: number; lng: number };
 
@@ -65,6 +70,7 @@ export default function FindRidePage() {
     if (q.get("drop")) setDrop(q.get("drop")!);
     apiRequest<{ places: Place[] }>("/users/me/places").then((r) => setPlaces(r.places)).catch(() => {});
     loadRequests();
+    apiRequest<{ lines: string[] }>("/bookings/policy").then((p) => setPolicyLines(p.lines)).catch(() => {});
 
     const socket = getSocket(getToken()!);
     socket.on("request:updated", loadRequests);
@@ -133,70 +139,198 @@ export default function FindRidePage() {
     }
   };
 
-  const withdraw = async (r: MyRequest) => {
-    const warn =
-      r.status === "ACCEPTED"
-        ? "The driver already accepted this request. Cancel it and release your seat(s)?"
-        : "Withdraw this request?";
-    if (!window.confirm(warn)) return;
+  const cancelReasons = ["Changed my plans", "Found another ride", "Running late", "Other"];
+
+  const confirmCancel = async (r: MyRequest) => {
     setError("");
+    setNotice("");
     try {
-      await apiRequest(`/ride-requests/${r.id}/withdraw`, { method: "POST" });
+      // Paid bookings go through the booking endpoint so the refund policy applies
+      if (r.status === "CONFIRMED" && r.booking) {
+        await apiRequest(`/bookings/${r.booking.id}/cancel`, { method: "POST", body: JSON.stringify({ reason: cancelReason }) });
+      } else {
+        await apiRequest(`/ride-requests/${r.id}/withdraw`, { method: "POST", body: JSON.stringify({ reason: cancelReason }) });
+      }
+      setCancelFor(null);
+      setNotice(r.status === "CONFIRMED" ? "Booking cancelled. Check the request below for your refund status." : "Request cancelled.");
       loadRequests();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not cancel.");
+      loadRequests();
     }
   };
 
-  const upcoming = requests.filter((r) => ["PENDING", "ACCEPTED"].includes(r.status));
-  const history = requests.filter((r) => !["PENDING", "ACCEPTED"].includes(r.status));
+  const verifyAndRefresh = async (bookingId: string, r: RazorpayResponse) => {
+    try {
+      await apiRequest(`/bookings/${bookingId}/pay/verify`, {
+        method: "POST",
+        body: JSON.stringify({ orderId: r.razorpay_order_id, paymentId: r.razorpay_payment_id, signature: r.razorpay_signature }),
+      });
+      setNotice("Payment received. Your booking is confirmed.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Payment could not be verified.");
+    } finally {
+      setPayBusy(null);
+      loadRequests();
+    }
+  };
 
-  const renderReq = (r: MyRequest) => (
-    <div key={r.id} className="rounded-2xl border border-cloudline bg-white p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs text-graphite">{formatDeparture(r.postedRide.departureAt)}</p>
-          <p className="mt-1 text-sm font-medium text-ink">{r.postedRide.pickupAddress}</p>
-          <p className="text-sm text-graphite">→ {r.postedRide.dropAddress}</p>
+  const pay = async (r: MyRequest) => {
+    if (!r.booking) return;
+    const bookingId = r.booking.id;
+    setPayBusy(r.id);
+    setError("");
+    setNotice("");
+    try {
+      const order = await apiRequest<{ mode: "RAZORPAY" | "SIMULATED"; orderId: string; amount: number; currency: string; keyId?: string }>(
+        `/bookings/${bookingId}/pay/order`,
+        { method: "POST" }
+      );
+      if (order.mode === "SIMULATED") {
+        if (!window.confirm("TEST PAYMENT\n\nThis is a simulated payment for testing. No real money is charged.\n\nContinue?")) {
+          return setPayBusy(null);
+        }
+        await apiRequest(`/bookings/${bookingId}/pay/simulate`, { method: "POST" });
+        setNotice("Test payment recorded (no real money moved). Your booking is confirmed.");
+        setPayBusy(null);
+        return loadRequests();
+      }
+      if (!(await loadCheckoutScript()) || !window.Razorpay) throw new Error("Could not load the payment window.");
+      const checkout = new window.Razorpay({
+        key: order.keyId,
+        order_id: order.orderId,
+        amount: order.amount,
+        currency: order.currency,
+        name: "Vroom",
+        description: `Carpool seat ${bookingId.slice(0, 8)}`,
+        theme: { color: "#7C6FF0" },
+        handler: (resp: RazorpayResponse) => verifyAndRefresh(bookingId, resp),
+        modal: { ondismiss: () => setPayBusy(null) },
+      });
+      checkout.on("payment.failed", (resp) => {
+        setError(resp.error?.description ?? "Payment failed. You can try again before the deadline.");
+        setPayBusy(null);
+      });
+      checkout.open();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start payment.");
+      setPayBusy(null);
+      loadRequests();
+    }
+  };
+
+  const upcoming = requests.filter((r) => ["PENDING", "ACCEPTED", "CONFIRMED"].includes(r.status));
+  const history = requests.filter((r) => !["PENDING", "ACCEPTED", "CONFIRMED"].includes(r.status));
+
+  const rupees = (paise?: number | null) => `₹${((paise ?? 0) / 100).toFixed(2).replace(/\.00$/, "")}`;
+
+  const renderReq = (r: MyRequest) => {
+    const bk = r.booking;
+    const pay$ = bk?.payment;
+    const dueAt = bk ? new Date(bk.paymentDueAt) : null;
+    return (
+      <div key={r.id} className="rounded-2xl border border-cloudline bg-white p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs text-graphite">{formatDeparture(r.postedRide.departureAt)}</p>
+            <p className="mt-1 text-sm font-medium text-ink">{r.postedRide.pickupAddress}</p>
+            <p className="text-sm text-graphite">→ {r.postedRide.dropAddress}</p>
+          </div>
+          <div className="text-right">
+            <p className="font-display font-semibold text-ink">₹{r.totalFare}</p>
+            <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-medium ${requestBadge[r.status]}`}>
+              {r.status === "ACCEPTED" ? "Awaiting payment" : r.status === "CONFIRMED" ? "Confirmed" : r.status === "PENDING" ? "Pending" : r.status}
+            </span>
+          </div>
         </div>
-        <div className="text-right">
-          <p className="font-display font-semibold text-ink">₹{r.totalFare}</p>
-          <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-medium ${requestBadge[r.status]}`}>
-            {r.status === "PENDING" ? "Pending" : r.status}
-          </span>
-        </div>
-      </div>
-      <p className="mt-2 text-xs text-graphite">
-        {r.seats} seat{r.seats > 1 ? "s" : ""} · {r.postedRide.driver.name} ·{" "}
-        {r.postedRide.driver.vehicle?.model ?? vehicleLabel[r.postedRide.vehicleType]}
-      </p>
-      {r.status === "ACCEPTED" && (
-        <p className="mt-2 rounded-xl bg-lime-soft p-2.5 text-xs text-ink">
-          Accepted. The driver has reserved your seat(s). Payment and final confirmation arrive in a later update.
-          {r.postedRide.pickupInstructions && <> Pickup: {r.postedRide.pickupInstructions}</>}
-        </p>
-      )}
-      {r.status === "REJECTED" && (
-        <p className="mt-2 text-xs text-graphite">The driver did not accept this request. Try another ride.</p>
-      )}
-      {r.status === "EXPIRED" && (
-        <p className="mt-2 text-xs text-graphite">The ride departed before the driver replied.</p>
-      )}
-      {r.status === "CANCELLED" && r.postedRide.status === "CANCELLED" && (
         <p className="mt-2 text-xs text-graphite">
-          The driver cancelled this ride{r.postedRide.cancellationReason ? `: ${r.postedRide.cancellationReason}` : ""}.
+          {r.seats} seat{r.seats > 1 ? "s" : ""} · ₹{r.postedRide.pricePerSeat}/seat · {r.postedRide.driver.name} ·{" "}
+          {r.postedRide.driver.vehicle ? `${r.postedRide.driver.vehicle.model} (${r.postedRide.driver.vehicle.plateNumber})` : vehicleLabel[r.postedRide.vehicleType]}
         </p>
-      )}
-      {["PENDING", "ACCEPTED"].includes(r.status) && (
-        <button
-          onClick={() => withdraw(r)}
-          className="mt-3 rounded-full border border-cloudline px-4 py-2 text-xs font-medium text-ink hover:border-violet/50"
-        >
-          {r.status === "PENDING" ? "Cancel request" : "Cancel booking"}
-        </button>
-      )}
-    </div>
-  );
+
+        {r.status === "ACCEPTED" && bk && (
+          <div className="mt-3 rounded-xl bg-lime-soft p-3 text-xs text-ink">
+            <p className="font-medium">
+              The driver accepted. Your seat is held, but it is not confirmed until you pay ₹{bk.amount}
+              {dueAt ? ` by ${dueAt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : ""}.
+            </p>
+            <ul className="mt-2 list-disc space-y-0.5 pl-4 text-graphite">
+              {policyLines.map((l) => <li key={l}>{l}</li>)}
+            </ul>
+            <button
+              onClick={() => pay(r)}
+              disabled={payBusy === r.id}
+              className="mt-3 rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-cloud disabled:opacity-50"
+            >
+              {payBusy === r.id ? "Processing..." : `Pay now · ₹${bk.amount}`}
+            </button>
+          </div>
+        )}
+
+        {r.status === "CONFIRMED" && (
+          <p className="mt-3 rounded-xl bg-lime-soft p-3 text-xs text-ink">
+            Booking confirmed{pay$?.provider === "SIMULATED" ? " (test payment, no real money)" : ""}.
+            {r.postedRide.pickupInstructions && <> Pickup: {r.postedRide.pickupInstructions}.</>}
+            {" "}Meet at {r.postedRide.pickupAddress}.
+          </p>
+        )}
+
+        {r.status === "REJECTED" && <p className="mt-2 text-xs text-graphite">The driver did not accept this request. Try another ride.</p>}
+        {r.status === "EXPIRED" && (
+          <p className="mt-2 text-xs text-graphite">
+            {bk ? "You did not pay in time, so the seat was released." : "The ride departed before the driver replied."}
+          </p>
+        )}
+        {r.status === "CANCELLED" && (
+          <p className="mt-2 text-xs text-graphite">
+            {r.postedRide.status === "CANCELLED"
+              ? `The driver cancelled this ride${r.postedRide.cancellationReason ? `: ${r.postedRide.cancellationReason}` : ""}.`
+              : `Cancelled${bk?.cancellationReason ? `: ${bk.cancellationReason}` : ""}.`}
+          </p>
+        )}
+        {pay$?.status === "REFUND_PENDING" && (
+          <p className="mt-2 rounded-xl bg-violet-soft p-2.5 text-xs text-ink">
+            Refund pending: {rupees(pay$.refundAmount)}. It shows as refunded once the payment provider confirms.
+          </p>
+        )}
+        {pay$?.status === "REFUNDED" && (
+          <p className="mt-2 rounded-xl bg-lime-soft p-2.5 text-xs text-ink">
+            Refunded {rupees(pay$.refundAmount)}{pay$.provider === "SIMULATED" ? " (test payment)" : ""}.
+          </p>
+        )}
+
+        {["PENDING", "ACCEPTED", "CONFIRMED"].includes(r.status) && cancelFor !== r.id && (
+          <button
+            onClick={() => { setCancelFor(r.id); setCancelReason(cancelReasons[0]); }}
+            className="mt-3 rounded-full border border-cloudline px-4 py-2 text-xs font-medium text-ink hover:border-violet/50"
+          >
+            {r.status === "PENDING" ? "Cancel request" : "Cancel booking"}
+          </button>
+        )}
+        {cancelFor === r.id && (
+          <div className="mt-3 rounded-xl bg-cloud p-3">
+            <p className="text-sm font-medium text-ink">
+              {r.status === "PENDING" ? "Cancel this request?" : "Cancel this booking?"}
+            </p>
+            <p className="mt-1 text-xs text-graphite">
+              {r.status === "CONFIRMED" && bk?.cancelPreview
+                ? bk.cancelPreview.refundPercent === 100
+                  ? `You will be refunded the full ₹${bk.cancelPreview.refundAmount}.`
+                  : `You will be refunded ₹${bk.cancelPreview.refundAmount} (${bk.cancelPreview.refundPercent}%).`
+                : "You have not paid, so nothing is charged."}
+            </p>
+            <select value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} className={`${field} mt-2`}>
+              {cancelReasons.map((c) => <option key={c}>{c}</option>)}
+            </select>
+            <div className="mt-2 flex gap-2">
+              <button onClick={() => setCancelFor(null)} className="flex-1 rounded-full border border-cloudline bg-white py-2 text-sm">Keep it</button>
+              <button onClick={() => confirmCancel(r)} className="flex-1 rounded-full bg-red-600 py-2 text-sm font-medium text-white">Yes, cancel</button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <main className="min-h-screen bg-cloud">

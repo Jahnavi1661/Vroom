@@ -1,4 +1,17 @@
-export type Seat = "PENDING" | "ACCEPTED" | "REJECTED" | "CANCELLED" | "EXPIRED";
+export type Seat = "PENDING" | "ACCEPTED" | "CONFIRMED" | "REJECTED" | "CANCELLED" | "EXPIRED";
+
+export type PaymentState = "PENDING" | "PAID" | "FAILED" | "REFUND_PENDING" | "REFUNDED";
+
+export type Booking = {
+  id: string;
+  status: "PENDING_PAYMENT" | "CONFIRMED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+  amount: number;
+  paymentDueAt: string;
+  cancelledBy?: string | null;
+  cancellationReason?: string | null;
+  payment?: { status: PaymentState; provider: string; refundAmount?: number | null } | null;
+  cancelPreview?: { paid: boolean; refundPercent: number; refundAmount: number };
+};
 
 export type PostedRide = {
   id: string;
@@ -45,6 +58,7 @@ export type RideRequest = {
   note?: string | null;
   createdAt: string;
   rider?: { name: string };
+  booking?: Booking | null;
 };
 
 export const vehicleLabel: Record<string, string> = {
@@ -57,6 +71,7 @@ export const vehicleLabel: Record<string, string> = {
 export const requestBadge: Record<Seat, string> = {
   PENDING: "bg-violet-soft text-ink",
   ACCEPTED: "bg-lime-soft text-ink",
+  CONFIRMED: "bg-lime text-ink",
   REJECTED: "bg-red-50 text-red-600",
   CANCELLED: "bg-cloud text-graphite",
   EXPIRED: "bg-cloud text-graphite",
