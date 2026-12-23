@@ -5,6 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import RideCard, { HistoryRide } from "@/components/RideCard";
+import ProfileEditor from "@/components/profile/ProfileEditor";
+import ActivityStats from "@/components/profile/ActivityStats";
+import SavedPlaces, { SavedPlace } from "@/components/profile/SavedPlaces";
+import FrequentRoutes from "@/components/profile/FrequentRoutes";
 import { apiRequest, clearSession, getUser, User } from "@/lib/api";
 import { UserRound, Bike, LogOut, ArrowLeft, Star } from "lucide-react";
 import Link from "next/link";
@@ -49,6 +53,7 @@ export default function ProfilePage() {
   const [earnings, setEarnings] = useState<Earnings | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [completedCount, setCompletedCount] = useState<number | null>(null);
+  const [places, setPlaces] = useState<SavedPlace[]>([]);
 
   const latest = useRef(0);
 
@@ -133,30 +138,19 @@ export default function ProfilePage() {
           </div>
 
           <div className="space-y-6 p-7">
-            <section>
-              <h2 className="font-display text-lg font-semibold text-ink">
-                Account information
-              </h2>
+            <ProfileEditor onNameChange={(name) => setUser((u) => (u ? { ...u, name } : u))} />
 
-              <div className="mt-4 space-y-4">
-                <div>
-                  <p className="text-xs text-graphite">Full name</p>
-                  <p className="mt-1 font-medium text-ink">{user.name}</p>
-                </div>
+            <div className="border-t border-cloudline" />
 
-                <div>
-                  <p className="text-xs text-graphite">Email address</p>
-                  <p className="mt-1 font-medium text-ink">{user.email}</p>
-                </div>
+            <ActivityStats />
 
-                <div>
-                  <p className="text-xs text-graphite">Account type</p>
-                  <p className="mt-1 font-medium text-ink">
-                    {user.role}
-                  </p>
-                </div>
-              </div>
-            </section>
+            <div className="border-t border-cloudline" />
+
+            <SavedPlaces onChange={setPlaces} />
+
+            <div className="border-t border-cloudline" />
+
+            <FrequentRoutes role={user.role} places={places} />
 
             <div className="border-t border-cloudline" />
 

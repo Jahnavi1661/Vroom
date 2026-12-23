@@ -38,13 +38,23 @@ export default function Navbar() {
           {mounted && user ? (
             <>
               {user.role === "RIDER" ? (
-                <Link href="/book" className="rounded-full px-3 py-2 text-sm font-medium text-ink/70">
-                  Book a ride
-                </Link>
+                <>
+                  <Link href="/book" className="rounded-full px-3 py-2 text-sm font-medium text-ink/70">
+                    Book a ride
+                  </Link>
+                  <Link href="/find-ride" className="rounded-full px-3 py-2 text-sm font-medium text-ink/70">
+                    Carpool
+                  </Link>
+                </>
               ) : (
-                <Link href="/driver" className="rounded-full px-3 py-2 text-sm font-medium text-ink/70">
-                  Dashboard
-                </Link>
+                <>
+                  <Link href="/driver" className="rounded-full px-3 py-2 text-sm font-medium text-ink/70">
+                    Dashboard
+                  </Link>
+                  <Link href="/driver/rides" className="rounded-full px-3 py-2 text-sm font-medium text-ink/70">
+                    My rides
+                  </Link>
+                </>
               )}
 
               <Link

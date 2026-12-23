@@ -132,7 +132,10 @@ export default function BookPage() {
 
   // Home page cards link here with ?vehicle=bike|scooter|premium
   useEffect(() => {
-    const v = new URLSearchParams(window.location.search).get("vehicle");
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("pickup")) setPickup(q.get("pickup")!);
+    if (q.get("drop")) setDrop(q.get("drop")!);
+    const v = q.get("vehicle");
     if (v === "bike" || v === "scooter" || v === "premium") preferred.current = v;
   }, []);
 

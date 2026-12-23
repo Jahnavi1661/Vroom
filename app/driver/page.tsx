@@ -52,6 +52,7 @@ const vehicleTypes = [
   { value: "BIKE", label: "Bike" },
   { value: "SCOOTER", label: "Scooter" },
   { value: "PREMIUM_MOTO", label: "Sports Bike" },
+  { value: "CAR", label: "Car" },
 ];
 
 export default function DriverPage() {
