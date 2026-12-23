@@ -10,6 +10,9 @@ import driversRoutes from "./routes/drivers.js";
 import fareRoutes from "./routes/fare.js";
 import ridesRoutes from "./routes/rides.js";
 import paymentsRoutes from "./routes/payments.js";
+import usersRoutes from "./routes/users.js";
+import postedRidesRoutes from "./routes/postedRides.js";
+import rideRequestsRoutes from "./routes/rideRequests.js";
 
 const app = express();
 app.use(helmet());
@@ -28,6 +31,9 @@ app.use("/drivers", driversRoutes);
 app.use("/fare", fareRoutes);
 app.use("/rides", ridesRoutes);
 app.use("/rides", paymentsRoutes);
+app.use("/users", usersRoutes);
+app.use("/posted-rides", postedRidesRoutes);
+app.use("/ride-requests", rideRequestsRoutes);
 
 // Last resort: any error ends up here instead of crashing the server
 app.use((err, req, res, next) => {

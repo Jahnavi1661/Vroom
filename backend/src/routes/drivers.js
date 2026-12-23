@@ -10,7 +10,7 @@ const router = Router();
 const driverOnly = [requireAuth, requireRole("DRIVER")];
 
 const vehicleSchema = z.object({
-  type: z.enum(["BIKE", "SCOOTER", "PREMIUM_MOTO"]),
+  type: z.enum(["BIKE", "SCOOTER", "PREMIUM_MOTO", "CAR"]),
   model: z.string().min(2),
   plateNumber: z.string().min(4).transform((s) => s.trim().toUpperCase()),
 });
