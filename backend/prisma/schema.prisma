@@ -67,6 +67,7 @@ model User {
   rideRequests  RideRequest[]
   notifications Notification[]
   bookings      Booking[]
+  messages      Message[]
 }
 
 model DriverProfile {
@@ -307,4 +308,27 @@ model Notification {
 
   @@index([userId, readAt])
   @@index([userId, createdAt])
+}
+
+// Chat. A conversation is identified by a key: "booking:<bookingId>" is the private chat between a
+// rider and the driver; "ride:<postedRideId>" is the group chat for a ride with several paid riders.
+// Who may read or write is decided from live booking data, never stored on the message.
+model Message {
+  id              String   @id @default(uuid())
+  conversationKey String
+  senderId        String
+  sender          User     @relation(fields: [senderId], references: [id])
+  body            String
+  createdAt       DateTime @default(now())
+
+  @@index([conversationKey, createdAt])
+}
+
+// When a user last opened a conversation; messages from others after this are "unread"
+model ChatRead {
+  userId          String
+  conversationKey String
+  lastReadAt      DateTime @default(now())
+
+  @@id([userId, conversationKey])
 }

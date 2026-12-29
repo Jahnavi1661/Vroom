@@ -15,6 +15,7 @@ import postedRidesRoutes from "./routes/postedRides.js";
 import rideRequestsRoutes from "./routes/rideRequests.js";
 import bookingsRoutes from "./routes/bookings.js";
 import notificationsRoutes from "./routes/notifications.js";
+import chatRoutes from "./routes/chat.js";
 import { razorpayWebhook } from "./routes/webhooks.js";
 
 const app = express();
@@ -41,6 +42,7 @@ app.use("/posted-rides", postedRidesRoutes);
 app.use("/ride-requests", rideRequestsRoutes);
 app.use("/bookings", bookingsRoutes);
 app.use("/notifications", notificationsRoutes);
+app.use("/chat", chatRoutes);
 
 // Last resort: any error ends up here instead of crashing the server
 app.use((err, req, res, next) => {
