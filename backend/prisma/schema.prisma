@@ -16,13 +16,23 @@ enum VehicleType {
   BIKE
   SCOOTER
   PREMIUM_MOTO
+  CAR
 }
 
 enum PaymentStatus {
   PENDING
   PAID
   FAILED
+  REFUND_PENDING
   REFUNDED
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
 }
 
 enum PayoutStatus {
@@ -42,25 +52,33 @@ enum RideStatus {
 }
 
 model User {
-  id            String         @id @default(uuid())
+  id            String          @id @default(uuid())
   name          String
-  email         String         @unique
+  email         String          @unique
   passwordHash  String
-  role          Role           @default(RIDER)
-  createdAt     DateTime       @default(now())
+  role          Role            @default(RIDER)
+  createdAt     DateTime        @default(now())
   driverProfile DriverProfile?
-  rides         Ride[]         @relation("RiderRides")
+  rides         Ride[]          @relation("RiderRides")
+  phone         String?
+  photoUrl      String?
+  savedPlaces   SavedLocation[]
+  savedRoutes   SavedRoute[]
+  rideRequests  RideRequest[]
+  notifications Notification[]
+  bookings      Booking[]
 }
 
 model DriverProfile {
-  id          String   @id @default(uuid())
-  userId      String   @unique
-  user        User     @relation(fields: [userId], references: [id])
-  isAvailable Boolean  @default(false)
+  id          String       @id @default(uuid())
+  userId      String       @unique
+  user        User         @relation(fields: [userId], references: [id])
+  isAvailable Boolean      @default(false)
   lat         Float?
   lng         Float?
   vehicle     Vehicle?
-  rides       Ride[]   @relation("DriverRides")
+  rides       Ride[]       @relation("DriverRides")
+  postedRides PostedRide[]
 
   @@index([isAvailable, lat, lng])
 }
@@ -93,9 +111,9 @@ model Ride {
   createdAt     DateTime       @default(now())
   completedAt   DateTime?
 
-  rating             Int?    // 1-5 from rider
+  rating             Int? // 1-5 from rider
   feedback           String?
-  tipAmount          Int?    // rupees
+  tipAmount          Int? // rupees
   cancellationReason String?
   cancelledBy        Role?
   payoutStatus       PayoutStatus @default(PENDING)
@@ -111,16 +129,182 @@ model Ride {
 }
 
 model Payment {
-  id           String        @id @default(uuid())
-  rideId       String        @unique
-  ride         Ride          @relation(fields: [rideId], references: [id])
-  orderId      String        @unique
-  paymentId    String?
-  amount       Int // paise
-  platformFee  Int // 15% in paise
-  driverPayout Int // amount - platformFee, in paise
-  status       PaymentStatus @default(PENDING)
-  method       String?
-  createdAt    DateTime      @default(now())
-  completedAt  DateTime?
+  id                String        @id @default(uuid())
+  rideId            String?       @unique
+  ride              Ride?         @relation(fields: [rideId], references: [id])
+  bookingId         String?       @unique
+  booking           Booking?      @relation(fields: [bookingId], references: [id])
+  provider          String        @default("RAZORPAY") // RAZORPAY or SIMULATED (test mode, no real money)
+  refundAmount      Int? // paise
+  refundId          String?
+  refundRequestedAt DateTime?
+  refundedAt        DateTime?
+  orderId           String        @unique
+  paymentId         String?
+  amount            Int // paise
+  platformFee       Int // 15% in paise
+  driverPayout      Int // amount - platformFee, in paise
+  status            PaymentStatus @default(PENDING)
+  method            String?
+  createdAt         DateTime      @default(now())
+  completedAt       DateTime?
+}
+
+enum PlaceKind {
+  HOME
+  OFFICE
+  OTHER
+}
+
+enum PostedRideStatus {
+  OPEN // published and accepting requests
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum PostedRideType {
+  IMMEDIATE
+  SCHEDULED
+}
+
+enum RequestStatus {
+  PENDING
+  ACCEPTED // accepted by the driver, waiting for payment
+  CONFIRMED // paid
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+model SavedLocation {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  kind      PlaceKind
+  name      String
+  address   String
+  lat       Float
+  lng       Float
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model SavedRoute {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  name          String?
+  pickupAddress String
+  dropAddress   String
+  pickupLat     Float
+  pickupLng     Float
+  dropLat       Float
+  dropLng       Float
+  routeKey      String // normalized pickup|drop, used to match completed rides
+  createdAt     DateTime @default(now())
+
+  @@unique([userId, routeKey])
+}
+
+// A driver's offered journey (carpool). Separate from the on-demand Ride model.
+model PostedRide {
+  id                 String           @id @default(uuid())
+  driverId           String
+  driver             DriverProfile    @relation(fields: [driverId], references: [id])
+  rideType           PostedRideType   @default(SCHEDULED)
+  status             PostedRideStatus @default(OPEN)
+  pickupAddress      String
+  dropAddress        String
+  pickupLat          Float
+  pickupLng          Float
+  dropLat            Float
+  dropLng            Float
+  distanceKm         Float
+  departureAt        DateTime
+  vehicleType        VehicleType
+  totalSeats         Int
+  seatsReserved      Int              @default(0)
+  pricePerSeat       Int // rupees
+  notes              String?
+  pickupInstructions String?
+  cancellationReason String?
+  cancelledAt        DateTime?
+  createdAt          DateTime         @default(now())
+  requests           RideRequest[]
+  bookings           Booking[]
+
+  @@index([departureAt])
+  @@index([status, departureAt])
+  @@index([driverId, status])
+  @@index([pickupLat, pickupLng])
+}
+
+// A rider's request for seats on a posted ride
+model RideRequest {
+  id             String        @id @default(uuid())
+  postedRideId   String
+  postedRide     PostedRide    @relation(fields: [postedRideId], references: [id])
+  riderId        String
+  rider          User          @relation(fields: [riderId], references: [id])
+  seats          Int
+  status         RequestStatus @default(PENDING)
+  totalFare      Int // rupees, seats * pricePerSeat at request time
+  pickupAddress  String?
+  dropAddress    String?
+  pickupLat      Float?
+  pickupLng      Float?
+  dropLat        Float?
+  dropLng        Float?
+  walkToPickupKm Float?
+  note           String?
+  decidedAt      DateTime?
+  booking        Booking?
+  cancelledAt    DateTime?
+  createdAt      DateTime      @default(now())
+
+  @@index([postedRideId, status])
+  @@index([riderId, status])
+}
+
+// A reserved seat on a posted ride. Created when the driver accepts; confirmed when paid.
+// Booking status, request status and payment status are kept separate on purpose.
+model Booking {
+  id                 String        @id @default(uuid())
+  requestId          String        @unique
+  request            RideRequest   @relation(fields: [requestId], references: [id])
+  postedRideId       String
+  postedRide         PostedRide    @relation(fields: [postedRideId], references: [id])
+  riderId            String
+  rider              User          @relation(fields: [riderId], references: [id])
+  seats              Int
+  amount             Int // rupees
+  status             BookingStatus @default(PENDING_PAYMENT)
+  paymentDueAt       DateTime
+  confirmedAt        DateTime?
+  cancelledAt        DateTime?
+  cancelledBy        Role?
+  cancellationReason String?
+  createdAt          DateTime      @default(now())
+  payment            Payment?
+
+  @@index([riderId, status])
+  @@index([postedRideId, status])
+  @@index([status, paymentDueAt])
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
 }

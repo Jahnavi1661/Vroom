@@ -28,6 +28,11 @@ export function getUser(): User | null {
   return value ? JSON.parse(value) : null;
 }
 
+export function updateStoredUser(patch: Partial<User>) {
+  const current = getUser();
+  if (current) localStorage.setItem("vroom_user", JSON.stringify({ ...current, ...patch }));
+}
+
 export function clearSession() {
   localStorage.removeItem("vroom_token");
   localStorage.removeItem("vroom_user");

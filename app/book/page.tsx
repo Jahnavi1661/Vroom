@@ -11,34 +11,9 @@ import StatusStepper from "@/components/StatusStepper";
 import { vehicleTypes, VehicleType } from "@/lib/mockData";
 import { apiRequest, getToken } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
+import { loadCheckoutScript, RazorpayResponse } from "@/lib/razorpay";
 import { geocodeAddress } from "@/lib/geocode";
 import { ArrowUpDown, ArrowLeft, MapPin, Star } from "lucide-react";
-
-type RazorpayResponse = {
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
-  razorpay_signature: string;
-};
-
-declare global {
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => {
-      open: () => void;
-      on: (event: string, cb: (r: { error?: { description?: string } }) => void) => void;
-    };
-  }
-}
-
-function loadCheckoutScript() {
-  return new Promise<boolean>((resolve) => {
-    if (window.Razorpay) return resolve(true);
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
 
 type Stage = "search" | "vehicle" | "matching";
 
@@ -132,7 +107,10 @@ export default function BookPage() {
 
   // Home page cards link here with ?vehicle=bike|scooter|premium
   useEffect(() => {
-    const v = new URLSearchParams(window.location.search).get("vehicle");
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("pickup")) setPickup(q.get("pickup")!);
+    if (q.get("drop")) setDrop(q.get("drop")!);
+    const v = q.get("vehicle");
     if (v === "bike" || v === "scooter" || v === "premium") preferred.current = v;
   }, []);
 
