@@ -17,7 +17,7 @@ import {
   toIso,
   vehicleLabel,
 } from "@/lib/carpool";
-import { MapPin, Star, Users } from "lucide-react";
+import { MapPin, MessageCircle, Star, Users } from "lucide-react";
 
 type Place = { id: string; kind: string; name: string; address: string };
 type MyRequest = RideRequest & { postedRide: PostedRide };
@@ -273,6 +273,15 @@ export default function FindRidePage() {
             {r.postedRide.pickupInstructions && <> Pickup: {r.postedRide.pickupInstructions}.</>}
             {" "}Meet at {r.postedRide.pickupAddress}.
           </p>
+        )}
+
+        {bk && (r.status === "ACCEPTED" || r.status === "CONFIRMED") && (
+          <Link
+            href={`/messages?booking=${bk.id}`}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-cloudline px-4 py-2 text-xs font-medium text-ink"
+          >
+            <MessageCircle size={14} /> Message driver
+          </Link>
         )}
 
         {r.status === "REJECTED" && <p className="mt-2 text-xs text-graphite">The driver did not accept this request. Try another ride.</p>}

@@ -15,7 +15,7 @@ import {
   toIso,
   vehicleLabel,
 } from "@/lib/carpool";
-import { Users } from "lucide-react";
+import { MessageCircle, Users } from "lucide-react";
 
 type MyRide = PostedRide & { requests: RideRequest[] };
 
@@ -215,6 +215,11 @@ export default function DriverRidesPage() {
                 <div>
                   <p className="font-medium text-ink">{q.rider?.name ?? "Rider"} · {q.seats} seat{q.seats > 1 ? "s" : ""}</p>
                   <p className="text-xs text-graphite">₹{q.totalFare}{q.note ? ` · “${q.note}”` : ""}</p>
+                  {q.booking && (q.status === "ACCEPTED" || q.status === "CONFIRMED") && (
+                    <Link href={`/messages?booking=${q.booking.id}`} className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-violet">
+                      <MessageCircle size={12} /> Message
+                    </Link>
+                  )}
                 </div>
                 {q.status === "PENDING" && open ? (
                   <div className="flex gap-2">
@@ -237,6 +242,15 @@ export default function DriverRidesPage() {
               </div>
             ))}
           </div>
+        )}
+
+        {r.requests.filter((q) => q.status === "CONFIRMED").length >= 2 && r.status !== "CANCELLED" && (
+          <Link
+            href={`/messages?group=${r.id}`}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-cloudline px-4 py-2 text-xs font-medium text-ink"
+          >
+            <Users size={14} /> Group chat with paid riders
+          </Link>
         )}
 
         {open && editId !== r.id && cancelId !== r.id && (

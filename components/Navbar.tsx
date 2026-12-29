@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest, clearSession, getToken, getUser, User } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
-import { Bell } from "lucide-react";
+import { Bell, MessageCircle } from "lucide-react";
 
 export default function Navbar() {
   const router = useRouter();
@@ -14,6 +14,7 @@ export default function Navbar() {
   const [mounted, setMounted] = useState(false);
 
   const [unread, setUnread] = useState(0);
+  const [unreadChats, setUnreadChats] = useState(0);
 
   useEffect(() => {
     setUser(getUser());
@@ -25,12 +26,21 @@ export default function Navbar() {
       apiRequest<{ unreadCount: number }>("/notifications?limit=1")
         .then((r) => setUnread(r.unreadCount))
         .catch(() => {});
+    const refreshChats = () =>
+      apiRequest<{ unreadTotal: number }>("/chat/conversations")
+        .then((r) => setUnreadChats(r.unreadTotal))
+        .catch(() => {});
     refresh();
+    refreshChats();
     const socket = getSocket(token);
     socket.on("notification:new", refresh);
+    socket.on("chat:message", refreshChats);
+    socket.on("chat:read", refreshChats);
     window.addEventListener("vroom:notifications-read", refresh);
     return () => {
       socket.off("notification:new", refresh);
+      socket.off("chat:message", refreshChats);
+      socket.off("chat:read", refreshChats);
       window.removeEventListener("vroom:notifications-read", refresh);
     };
   }, []);
@@ -75,6 +85,15 @@ export default function Navbar() {
                   </Link>
                 </>
               )}
+
+              <Link href="/messages" aria-label="Messages" className="relative rounded-full px-3 py-2 text-ink/70 hover:text-ink">
+                <MessageCircle size={18} />
+                {unreadChats > 0 && (
+                  <span className="absolute right-1 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-violet px-1 text-[10px] font-semibold text-white">
+                    {unreadChats > 9 ? "9+" : unreadChats}
+                  </span>
+                )}
+              </Link>
 
               <Link href="/notifications" aria-label="Notifications" className="relative rounded-full px-3 py-2 text-ink/70 hover:text-ink">
                 <Bell size={18} />
