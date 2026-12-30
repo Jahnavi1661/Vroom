@@ -94,3 +94,19 @@ export const todayInput = () => {
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 10);
 };
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// A departure that is valid right away: the next quarter hour at least 30 minutes from now,
+// in the user's own timezone. It can fall on tomorrow, so the date is returned too.
+export function defaultDeparture() {
+  const d = new Date(Date.now() + 30 * 60 * 1000);
+  d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
+  return {
+    date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  };
+}
+
+// Posted rides must leave at least this long from now (the server enforces the same rule)
+export const MIN_LEAD_MINUTES = 10;

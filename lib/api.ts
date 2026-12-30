@@ -38,6 +38,16 @@ export function clearSession() {
   localStorage.removeItem("vroom_user");
 }
 
+// The API reports validation failures as { fieldErrors: { pricePerSeat: ["..."] } }.
+// Turn that into "Check these fields: price per seat" instead of a vague generic error.
+function validationMessage(error: unknown): string | null {
+  const fields = (error as { fieldErrors?: Record<string, unknown> } | null)?.fieldErrors;
+  const names = fields ? Object.keys(fields).filter((k) => fields[k]) : [];
+  if (names.length === 0) return null;
+  const pretty = names.map((n) => n.replace(/([A-Z])/g, " $1").toLowerCase());
+  return `Please check: ${pretty.join(", ")}.`;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {}
@@ -59,7 +69,7 @@ export async function apiRequest<T>(
     const message =
       typeof data.error === "string"
         ? data.error
-        : "Something went wrong. Please try again.";
+        : validationMessage(data.error) ?? "Something went wrong. Please try again.";
 
     throw new Error(message);
   }

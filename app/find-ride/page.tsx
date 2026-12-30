@@ -275,14 +275,6 @@ export default function FindRidePage() {
           </p>
         )}
 
-        {bk && (r.status === "ACCEPTED" || r.status === "CONFIRMED") && (
-          <Link
-            href={`/messages?booking=${bk.id}`}
-            className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-cloudline px-4 py-2 text-xs font-medium text-ink"
-          >
-            <MessageCircle size={14} /> Message driver
-          </Link>
-        )}
 
         {r.status === "REJECTED" && <p className="mt-2 text-xs text-graphite">The driver did not accept this request. Try another ride.</p>}
         {r.status === "EXPIRED" && (
@@ -309,12 +301,22 @@ export default function FindRidePage() {
         )}
 
         {["PENDING", "ACCEPTED", "CONFIRMED"].includes(r.status) && cancelFor !== r.id && (
-          <button
-            onClick={() => { setCancelFor(r.id); setCancelReason(cancelReasons[0]); }}
-            className="mt-3 rounded-full border border-cloudline px-4 py-2 text-xs font-medium text-ink hover:border-violet/50"
-          >
-            {r.status === "PENDING" ? "Cancel request" : "Cancel booking"}
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {bk && (r.status === "ACCEPTED" || r.status === "CONFIRMED") && (
+              <Link
+                href={`/messages?booking=${bk.id}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-cloudline px-4 py-2 text-xs font-medium text-ink hover:border-violet/50"
+              >
+                <MessageCircle size={14} /> Message driver
+              </Link>
+            )}
+            <button
+              onClick={() => { setCancelFor(r.id); setCancelReason(cancelReasons[0]); }}
+              className="rounded-full border border-cloudline px-4 py-2 text-xs font-medium text-ink hover:border-violet/50"
+            >
+              {r.status === "PENDING" ? "Cancel request" : "Cancel booking"}
+            </button>
+          </div>
         )}
         {cancelFor === r.id && (
           <div className="mt-3 rounded-xl bg-cloud p-3">
@@ -370,6 +372,7 @@ export default function FindRidePage() {
           ))}
         </div>
 
+        {notice && <p className="mt-4 rounded-xl bg-lime-soft p-3 text-sm text-ink">{notice}</p>}
         {tab === "search" && (
           <>
             <div className="mt-4 rounded-3xl border border-cloudline bg-white p-5">
@@ -418,7 +421,6 @@ export default function FindRidePage() {
               </button>
             </div>
 
-            {notice && <p className="mt-4 rounded-xl bg-lime-soft p-3 text-sm text-ink">{notice}</p>}
 
             <div className="mt-5 space-y-3">
               {results?.length === 0 && (

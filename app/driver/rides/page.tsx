@@ -10,6 +10,8 @@ import {
   PostedRide,
   RideRequest,
   formatDeparture,
+  defaultDeparture,
+  MIN_LEAD_MINUTES,
   requestBadge,
   todayInput,
   toIso,
@@ -34,8 +36,8 @@ export default function DriverRidesPage() {
   const [showForm, setShowForm] = useState(false);
   const [pickup, setPickup] = useState("");
   const [drop, setDrop] = useState("");
-  const [date, setDate] = useState(todayInput());
-  const [time, setTime] = useState("09:00");
+  const [date, setDate] = useState(() => defaultDeparture().date);
+  const [time, setTime] = useState(() => defaultDeparture().time);
   const [seats, setSeats] = useState(1);
   const [price, setPrice] = useState(50);
   const [rideType, setRideType] = useState<"SCHEDULED" | "IMMEDIATE">("SCHEDULED");
@@ -101,6 +103,13 @@ export default function DriverRidesPage() {
   const post = () =>
     run(async () => {
       if (!pickup.trim() || !drop.trim()) throw new Error("Enter pickup and destination.");
+      if (!date || !time) throw new Error("Choose a departure date and time.");
+      const departure = new Date(`${date}T${time}`);
+      if (Number.isNaN(departure.getTime())) throw new Error("That departure date or time is not valid.");
+      if (departure.getTime() < Date.now() + MIN_LEAD_MINUTES * 60 * 1000) {
+        throw new Error(`Departure must be at least ${MIN_LEAD_MINUTES} minutes from now. Pick a later time.`);
+      }
+      if (!Number.isInteger(price) || price < 0) throw new Error("Price per seat must be a whole number of rupees (0 or more).");
       const [p, d] = await Promise.all([
         geocodeAddress(`${pickup}, Bengaluru, India`),
         geocodeAddress(`${drop}, Bengaluru, India`),
@@ -314,7 +323,17 @@ export default function DriverRidesPage() {
       <div className="mx-auto max-w-2xl px-6 py-10">
         <div className="flex items-center justify-between">
           <h1 className="font-display text-2xl font-semibold text-ink">My rides</h1>
-          <button onClick={() => setShowForm((s) => !s)} className="rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-cloud">
+          <button
+            onClick={() => {
+              // A form left open since morning would still hold a stale time, so refresh it on opening
+              if (!showForm) {
+                const d = defaultDeparture();
+                setDate(d.date);
+                setTime(d.time);
+              }
+              setShowForm((s) => !s);
+            }}
+            className="rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-cloud">
             {showForm ? "Close" : "Post a ride"}
           </button>
         </div>
